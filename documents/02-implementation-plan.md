@@ -172,6 +172,21 @@ nothing to roll back.
 **Risk:** the aggregate query is the one place a native query is justified, and therefore the one
 place injection could be introduced. Binding must be verified by test, not by inspection.
 
+**Outcome (M3 complete).** Built as planned, with four things worth recording:
+
+- The anti-N+1 claim is now *measured*, not asserted in prose. A JDBC proxy counts statements and
+  the test asserts a 500-sensor query costs the same as a one-sensor query (F-14). PostgreSQL's
+  own scan counters cannot settle this — they cannot distinguish one statement probing an index
+  500 times from 500 statements probing it once each, which are exactly the two cases in question.
+- Filter lists are bound as arrays rather than assembled into `IN` clauses, so the SQL text does
+  not vary with user input at all (DEC-026). Stronger than verifying a generated statement.
+- The DST test **passed for the wrong reason** on the first attempt — October is outside
+  retention from a December clock, so the service refused the range before any date arithmetic
+  ran, and the test would have passed with timezone handling entirely broken (L-22, F-16).
+- Two real defects were found by the Break step, both invisible to a status-code assertion: a
+  `.formatted` precedence bug that printed the caller's own input as the system default (F-12),
+  and a nanosecond-precision echoed window that made every default query unique (F-13).
+
 ---
 
 ## M4 — Observability and sensor health

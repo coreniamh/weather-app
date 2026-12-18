@@ -11,13 +11,16 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.beans.TypeMismatchException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import java.time.DateTimeException;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -151,6 +154,67 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(RequestBodyTooLargeException.class)
     public ResponseEntity<ProblemDetail> handleBodyTooLarge(RequestBodyTooLargeException ex) {
         return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(bodyTooLarge(ex));
+    }
+
+    /**
+     * A query parameter that could not be converted to its target type.
+     *
+     * <p>Overridden because the default — "Failed to convert 'from' with value: 'not-a-date'" —
+     * says what failed but not what would work, which leaves the caller to guess the format. For
+     * an instant it also matters that the offset is required: the same rule as ingestion, for the
+     * same reason, since guessing a zone shifts a whole query window.
+     *
+     * <p>The offending value is named but not echoed. It is attacker-controlled and can be as
+     * long as the URL allows, and repeating it adds nothing the caller does not already have.
+     */
+    @Override
+    protected ResponseEntity<Object> handleTypeMismatch(
+            TypeMismatchException ex, HttpHeaders headers,
+            HttpStatusCode status, WebRequest request) {
+
+        String parameter = ex instanceof MethodArgumentTypeMismatchException mismatch
+                ? mismatch.getName()
+                : "(unknown)";
+
+        ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
+        problem.setTitle("Invalid parameter");
+        problem.setDetail(Instant.class.equals(ex.getRequiredType())
+                ? ("Parameter '%s' is not a valid ISO-8601 instant. Supply an explicit offset, "
+                        + "for example 2026-12-18T10:05:00Z. A timestamp with no offset is "
+                        + "refused rather than assumed to be UTC.").formatted(parameter)
+                : "Parameter '%s' has a value of the wrong type.".formatted(parameter));
+        problem.setProperty("parameter", parameter);
+        return ResponseEntity.badRequest().body(problem);
+    }
+
+    /**
+     * A query the service will not answer. The {@code detail} carries the reason in full, because
+     * the alternative — a bare "bad request" — leaves the caller guessing between a span that is
+     * too long, a range outside retention and a reversed pair of dates, which need three
+     * different fixes.
+     */
+    @ExceptionHandler(InvalidQueryException.class)
+    public ProblemDetail handleInvalidQuery(InvalidQueryException ex) {
+        ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
+        problem.setTitle(ex.title());
+        problem.setDetail(ex.getMessage());
+        return problem;
+    }
+
+    /**
+     * A query naming sensors that do not exist: 404, never an empty 200. See
+     * {@link UnknownSensorException} for why that distinction is the point.
+     */
+    @ExceptionHandler(UnknownSensorException.class)
+    public ProblemDetail handleUnknownSensor(UnknownSensorException ex) {
+        ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.NOT_FOUND);
+        problem.setTitle("Unknown sensor");
+        problem.setDetail(("%d of the requested sensor ids are not registered. An empty result "
+                + "set is not returned for these, because it would be indistinguishable from the "
+                + "sensors having reported nothing.")
+                .formatted(ex.unknownSensorIds().size()));
+        problem.setProperty("unknownSensorIds", ex.unknownSensorIds());
+        return problem;
     }
 
     @ExceptionHandler(BatchTooLargeException.class)

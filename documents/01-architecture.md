@@ -228,7 +228,27 @@ The brief's example — "average temperature and humidity for sensor 1 in the la
 `?sensorIds=SENSOR-001&metrics=TEMPERATURE,HUMIDITY&from=<7d ago>`.
 
 Aggregation is a single grouped SQL query (`GROUP BY sensor_id, metric`), not N queries in a
-loop. Rows are never loaded into the JVM to be aggregated there.
+loop. Rows are never loaded into the JVM to be aggregated there. This is asserted rather than
+intended: a 500-sensor query is measured to issue the same number of JDBC statements as a
+one-sensor query (F-14).
+
+**As built, the behaviour the contract depends on:**
+
+| Aspect | Behaviour | Why |
+| --- | --- | --- |
+| Window bounds | Half-open, `[from, to)` | Adjacent windows partition time, so a reading on a boundary is never counted twice (DEC-023) |
+| Echoed `from`/`to` | Always present, truncated to the second | Most queries do not state a range; a caller cannot label a chart without knowing which window was answered (DEC-028) |
+| Unknown sensor id | `404`, listing every unknown id | An empty result must mean one thing only (DEC-024) |
+| Unknown metric / statistic | `400` naming the valid values | Dropping it would answer a narrower question than the one asked |
+| Sensor with no data in range | Absent from `results` | It is a group with no rows; `sampleCount: 0` would imply we know it should have reported |
+| `MIN` / `MAX` | Exact stored value | They select a reading a sensor really sent (DEC-025) |
+| `AVG` / `SUM` | Rounded to 2 dp in SQL `numeric` | They compute a new number, and raw doubles print as `8.420000000000002` (DEC-025) |
+| Filter lists | Bound as `text[]`, matched with `= ANY(?)` | One fixed statement, one reusable plan, and an empty list is a non-case (DEC-026) |
+| `to` in the future | Accepted and echoed, not clamped | A client rounding to local end-of-day is legitimately ahead of UTC (DEC-027) |
+
+Every result carries `unit` and `sampleCount`. `sampleCount` is the honesty check on the number
+beside it: a sensor on a 5-minute cadence should contribute 288 readings a day, so a count of 12
+says it was down for most of the window even though the average itself looks ordinary.
 
 ### Sensor health
 ```
@@ -271,7 +291,9 @@ clients get one consistent error shape:
 | Date span < 1 day or > 31 days | 400 |
 | `from` after `to` | 400 |
 | `from` earlier than the 35-day retention horizon | 400, naming the horizon |
-| Unknown sensor ID in a query | 404 |
+| Unknown sensor ID in a query | 404, listing every unknown id |
+| Unknown metric or statistic in a query | 400, naming the valid values |
+| Query parameter of the wrong type | 400, naming the parameter and the expected format |
 | Batch over the cap | 413 |
 | Body over 4 MiB, declared or chunked | 413 |
 | Batch partially valid | 207 |

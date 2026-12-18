@@ -3,9 +3,9 @@
 A REST API that ingests weather metrics from a fleet of sensors and answers aggregate queries
 over them.
 
-> **Status: M2 complete (ingestion API).** Readings can be submitted singly or in batches, with
-> validation, idempotency and RFC 7807 errors. The **query** endpoint — the aggregate the brief
-> is really about — arrives in M3. See
+> **Status: M3 complete (ingestion and query APIs).** Readings can be submitted singly or in
+> batches, with validation, idempotency and RFC 7807 errors, and queried for MIN/MAX/SUM/AVG over
+> a date range. Observability and sensor health arrive in M4. See
 > [documents/02-implementation-plan.md](documents/02-implementation-plan.md) for the milestone
 > plan and [What is not done yet](#what-is-not-done-yet) below.
 
@@ -160,6 +160,51 @@ Full reasoning lives in [documents/](documents/). The decisions most worth knowi
   not justify the extra dependency. The condition that would change this is written down. (DEC-003)
 - **35-day retention, derived from the 31-day maximum query span** and enforced at both the
   query and ingest boundaries, so storage policy and API contract cannot drift apart. (DEC-012)
+
+## Querying
+
+```bash
+# The brief's example: average temperature and humidity for one sensor over the last week
+curl "localhost:8080/api/v1/readings/query\
+?sensorIds=SENSOR-001&metrics=TEMPERATURE,HUMIDITY&from=2026-12-11T12:00:00Z"
+```
+
+```json
+{
+  "from": "2026-12-11T12:00:00Z",
+  "to": "2026-12-18T12:00:00Z",
+  "statistic": "AVG",
+  "results": [
+    { "sensorId": "SENSOR-001", "metric": "HUMIDITY", "statistic": "AVG",
+      "value": 72.0, "unit": "PERCENT", "sampleCount": 3 },
+    { "sensorId": "SENSOR-001", "metric": "TEMPERATURE", "statistic": "AVG",
+      "value": 8.53, "unit": "CELSIUS", "sampleCount": 3 }
+  ]
+}
+```
+
+Every parameter is optional. Omit `sensorIds` or `metrics` for all of them, `statistic` for
+`AVG`, and the range for the trailing 24 hours. `statistic` is one of `MIN`, `MAX`, `SUM`, `AVG`.
+
+A few behaviours are worth knowing before calling it:
+
+- **The window is half-open**, `[from, to)`. A reading at exactly `to` belongs to the next
+  window, so paging a month day by day cannot count a midnight reading twice.
+- **`from` and `to` are always echoed**, truncated to the second, because most queries do not
+  state them and a chart cannot be labelled without knowing which window was answered.
+- **An unknown sensor id is a `404`, not an empty `200`.** "No such sensor" and "that sensor
+  reported nothing" are different facts and the API keeps them apart — otherwise a mistyped id
+  renders as a confident, empty chart. The same reasoning makes a range older than the 35-day
+  retention horizon a `400` naming the horizon, rather than an empty result.
+- **`MIN` and `MAX` are exact; `AVG` and `SUM` are rounded to 2 dp.** The first two select a
+  reading a sensor really sent, so rounding them would misreport a measurement. The second two
+  compute a new number, where an unrounded double prints as `8.420000000000002`.
+- **`sampleCount` is the honesty check on the value beside it.** A sensor on a 5-minute cadence
+  should contribute 288 readings a day; a count of 12 says it was down for most of the window,
+  even though the average itself looks perfectly ordinary.
+
+The span must be between 1 and 31 days — a 12-hour or 60-day range is a `400` naming the actual
+span.
 
 ## What is not done yet
 

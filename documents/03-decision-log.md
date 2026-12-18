@@ -405,3 +405,124 @@ ever observed. Fabricating a number for symmetry would make one of the two messa
 **Cost accepted.** Tomcat closes the connection after an incomplete read, so keep-alive is lost
 for that connection. The response is delivered first, which is what matters; the alternative —
 reading the whole body to keep the connection warm — defeats the purpose of the cap.
+
+---
+
+### DEC-023 — The query window is half-open
+**Milestone:** M3 · **Status:** Accepted
+
+**Context.** A range needs a rule for readings landing exactly on a bound.
+
+**Decision.** `[from, to)` — a reading at `from` is included, one at `to` is not.
+
+**Why.** A UI paging a month day by day issues windows that meet at midnight. With a closed
+upper bound a reading at exactly midnight falls in both days, so a daily rainfall chart
+overstates every boundary reading and the twelve bars do not sum to the month. Half-open makes
+adjacent windows a partition. Sensors on a 5-minute cadence report exactly on the minute, so
+boundary hits are routine rather than theoretical.
+
+**Cost.** A caller wanting an inclusive upper bound must add one unit. Stated in the API docs
+and pinned by a test that places readings on both bounds.
+
+---
+
+### DEC-024 — An unknown sensor is a 404, never an empty 200
+**Milestone:** M3 · **Status:** Accepted
+
+**Context.** "No such sensor" and "that sensor reported nothing in this window" have the same
+shape — an empty result set.
+
+**Decision.** Requested sensor ids are checked against the register before the aggregate runs.
+An unknown one is a 404 listing every unknown id. The same principle drives the retention guard
+(DEC-012) and the unknown-metric 400.
+
+**Why.** A UI that cannot tell the two apart draws a confident, clean "no data" chart for a
+sensor id that was simply mistyped, and nothing anywhere says otherwise. This is the quiet class
+of failure the whole design is aimed at: not a crash, but an answer that looks right. The
+protocol is the only place the distinction can be made.
+
+**Consequence, stated plainly.** An empty `results` array now means exactly one thing: those
+sensors genuinely reported nothing in that window. That is the property that makes the response
+safe to render.
+
+**Cost.** One extra statement per query that names sensors — measured, not assumed (F-14).
+
+---
+
+### DEC-025 — Computed statistics are rounded; selected ones are not
+**Milestone:** M3 · **Status:** Accepted
+
+**Context.** An average of doubles comes back as `8.420000000000002`, which reads as a defect.
+
+**Decision.** `AVG` and `SUM` are rounded to two decimal places in SQL, in `numeric`. `MIN` and
+`MAX` are returned exactly as stored.
+
+**Why the two differ.** MIN and MAX *select* a reading a sensor actually sent; AVG and SUM
+*compute* a new number. Rounding a computed value removes an artefact of binary floating point.
+Rounding a selected value misreports a measurement — a stored 3.125 °C returned as 3.13 °C is
+simply a different reading from the one the sensor sent. The distinction is modelled on
+`Statistic.selectsAnActualReading()` rather than left to the caller to infer.
+
+**Why in SQL rather than Java.** Casting to `numeric` rounds in base 10, which is the base the
+two decimal places are expressed in. Rounding a binary double in Java rounds twice and can still
+print 8.41 for a true 8.415.
+
+---
+
+### DEC-026 — Filter lists are bound as arrays, not assembled into `IN` clauses
+**Milestone:** M3 · **Status:** Accepted
+
+**Context.** The aggregate takes optional lists of sensor ids and metrics. The usual approach
+builds `IN (?, ?, ?)` with one placeholder per element.
+
+**Decision.** One fixed SQL string using `= ANY(?)`, with each list bound as a single `text[]`.
+
+**Why.** Three reasons, in order of weight. The SQL text no longer varies with user input, so
+there is one statement to review rather than a family of them generated at runtime — and this is
+the one query in the service where injection could be introduced, so that matters more here than
+anywhere else. PostgreSQL can reuse one prepared plan for every request instead of planning per
+list length. And an empty list is a non-case rather than the syntax error `IN ()` would be, which
+is what makes "no filter means all" expressible without a second code path.
+
+**Note.** The only interpolated token in the whole statement is the aggregate function name, from
+`Statistic.sqlFunction()` — a value derived from an enum constant parsed before it reaches the
+repository, so the only four strings that can ever reach that slot are `min`, `max`, `sum` and
+`avg`. Verified by test, not by inspection (F-15).
+
+---
+
+### DEC-027 — A `to` in the future is accepted, neither clamped nor refused
+**Milestone:** M3 · **Status:** Accepted
+
+**Context.** A client may send a `to` slightly ahead of our clock.
+
+**Decision.** Accept it and echo it. Do not clamp it to now, and do not reject it.
+
+**Why not reject.** A client computing "end of today" in Irish local time is legitimately a few
+hours ahead of UTC. Refusing that would be hostile to an ordinary, correct client.
+
+**Why not clamp.** Clamping shrinks the span, which can push a valid request below the one-day
+minimum and turn a good query into a 400 — a rule firing on a value the caller never sent.
+
+**Why it is safe.** The response echoes the window it answered, so nothing is hidden; the future
+part of the range simply holds no rows. The minimum-span rule is from the brief, not a safety
+control, and a future `to` yields less data rather than more, so there is nothing to protect
+against.
+
+---
+
+### DEC-028 — The clock is truncated to the second before a window is derived from it
+**Milestone:** M3 · **Status:** Accepted
+
+**Context.** Found in M3's Break step (F-13): default queries echoed
+`2026-12-17T19:57:55.365914052Z`.
+
+**Decision.** Truncate the clock reading to the second inside `QueryRange.resolve`, before
+defaults, span arithmetic or the horizon are computed from it.
+
+**Why.** Nanosecond precision in an echoed window means two requests a millisecond apart report
+different windows, so no response can be cached, compared or used as a chart label. Truncating in
+the one place the clock is read keeps every value derived from it consistent.
+
+**Cost.** The newest fraction of a second is excluded from a default query — below the resolution
+of any sensor in this fleet, which reports at best every five minutes.

@@ -34,6 +34,30 @@ public enum Statistic {
         return sqlFunction;
     }
 
+    /**
+     * Whether this statistic returns a value that a sensor actually reported.
+     *
+     * <p>MIN and MAX select a stored reading; SUM and AVG compute a new number. The difference
+     * decides rounding: a computed average of doubles comes back as 8.420000000000002, which is
+     * binary floating-point noise and is rounded away, but rounding a selected reading would
+     * misreport a measurement the sensor really sent. So the two are not treated alike.
+     */
+    public boolean selectsAnActualReading() {
+        return this == MIN || this == MAX;
+    }
+
+    /** The valid values, for error messages. Built from the enum so it cannot drift. */
+    public static String validValues() {
+        StringBuilder names = new StringBuilder();
+        for (Statistic statistic : values()) {
+            if (!names.isEmpty()) {
+                names.append(", ");
+            }
+            names.append(statistic.name());
+        }
+        return names.toString();
+    }
+
     public static Optional<Statistic> parse(String raw) {
         if (raw == null || raw.isBlank()) {
             return Optional.empty();

@@ -343,6 +343,64 @@ and because the fix for a wrong diagnosis is evidence, not more reasoning.
 
 ---
 
+### L-21 — A string-formatting bug that only an assertion on the message could catch
+**Milestone:** M3 · **Date:** 2026-12-18
+
+**Asked:** Build the query API, including actionable error messages.
+
+**Returned:** For an unknown statistic the AI wrote
+
+```java
+"'%s' is not a statistic... Valid values are %s. The default "
+        + "is %s.".formatted(raw, Statistic.validValues(), Statistic.DEFAULT)
+```
+
+**Problem with it:** `.formatted` binds to the last string literal, not to the concatenation, so
+only `"is %s."` was formatted — with the *first* argument. The response read *"Valid values are
+%s. The default is MEDIAN."*: two unfilled placeholders, and the caller's own invalid input
+presented as the default value. It compiles, it returns 400, and reading the code does not
+reveal it.
+
+**Done instead:** Parenthesised the concatenation. The same pattern was grepped for across the
+new code; `QueryRange` already had it right.
+
+**Method note.** The test that caught it asserted the message *content*, not the status code. A
+test asserting only `400` would have passed on a response telling the user their input was the
+system's default. This is the argument for asserting what an error says and not merely that it
+happened — the error path is the part of an API a caller reads most carefully and the part least
+likely to be exercised before release.
+
+**Decision/issue raised:** F-12.
+
+---
+
+### L-22 — A test that passed for the wrong reason
+**Milestone:** M3 · **Date:** 2026-12-18
+
+**Asked:** The plan's own break list: "a range spanning a DST boundary — assert UTC storage makes
+this a non-event, and prove it rather than assume it."
+
+**Returned:** The AI wrote a test querying across Ireland's October clock change and asserted the
+response. It passed.
+
+**Problem with it:** It passed because a range in October is outside the 35-day retention horizon
+from a December clock, so the service refused it before any date arithmetic ran. The test
+asserted a 400 and got one — from an entirely unrelated rule. It would have passed with the
+timezone handling completely broken, which is precisely what the plan said not to assume.
+
+**Done instead:** Kept the retention assertion, since it is correct and worth having, and added a
+direct check of the instant arithmetic in SQL: two readings inside the repeated local hour, each
+counted exactly once by a half-open UTC window.
+
+**Method note.** "The test passes" and "the test tests the thing" are different claims. A green
+test whose subject is guarded by an earlier rule proves only that the earlier rule works. Worth
+checking *why* a break-step test passes, not just that it did — the plan had even flagged this
+one with "prove it rather than assume it", and the first attempt still assumed it.
+
+**Decision/issue raised:** F-16.
+
+---
+
 <!-- Append at each milestone's Reflect step. Prefer entries where the first answer was wrong. -->
 
 ## Template
