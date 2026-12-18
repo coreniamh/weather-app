@@ -109,6 +109,56 @@ evidence on their own — what matters is the argument that settled it.
 
 ---
 
+---
+
+## Session 3 — M0 scaffold (2026-12-18)
+
+### L-09 — Planning docs named a framework version from memory; the registry disagreed
+
+**What happened.** The architecture document specified "Spring Boot 3.x", written from the
+model's training data without checking. A pre-M0 audit queried Maven Central directly: the
+current release was **4.2.1**, with 3.5.16 the latest 3.x. The docs were not wrong so much as
+unverified — and "3.x" had quietly become "one major behind" without anyone deciding that.
+
+**Done instead.** Checked the actual Java baseline of both parents (17, identical) and the one
+dependency likely to lag a Spring major — springdoc, needed for M6 — before choosing. 3.5.16 was
+then selected *deliberately* for ecosystem depth and recorded as DEC-014, so the version is now a
+defended choice rather than a default inherited from a stale training corpus.
+
+**Method note.** Any version number, API or library claim an assistant produces is a memory of
+the past, not a fact about the present. Every such claim in this project was checked against the
+registry before it reached the build.
+
+### L-10 — Audit found behaviour specified but the decision unrecorded
+
+**What happened.** Asked whether anything was open before starting M0, a review of the documents
+found that sensor provisioning had *behaviour* defined in two places — 500 sensors seeded by
+migration, unknown IDs rejected with 404 — but no entry anywhere explaining why self-registration
+was refused. Consistent, but it would have read as an accident in an interview rather than a
+choice.
+
+**Done instead.** Wrote DEC-015 with the actual argument (auto-created sensors have no expected
+reporting interval, so they could never be detected as missing — defeating the observability
+work), and logged the consequence it creates as OI-08.
+
+**Why this matters as method.** The gap was not a contradiction, so no test and no build would
+ever have caught it. Only reading the documents against each other surfaced it. This is the case
+for the Reflect step existing as a distinct phase rather than being folded into "write the code".
+
+### L-11 — Implementation improved on the written design
+
+**What happened.** The plan specified that contradictory retention and max-span configuration
+should "fail fast at startup". While writing `WeatherProperties`, a stronger option appeared:
+expose no retention setter at all and derive `retentionDays()` from the max span, which makes the
+contradiction **unrepresentable** rather than merely detected.
+
+**Done instead.** Built the derived version and amended M3's Break case, which had been written
+to test the weaker guarantee. **The document was corrected to match the better implementation,
+rather than the implementation being constrained to match the document** — but only because the
+change was an improvement, and it was written down either way.
+
+---
+
 <!-- Append at each milestone's Reflect step. Prefer entries where the first answer was wrong. -->
 
 ## Template

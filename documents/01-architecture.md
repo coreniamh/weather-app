@@ -4,8 +4,8 @@
 
 | Concern | Choice | Why |
 |---|---|---|
-| Language | Java 21 (LTS) | Brief prefers Java. 21 is the current LTS; local JDK is 22, so we set `maven.compiler.release=21` to guarantee the reviewer can build on any JDK 21+. |
-| Framework | Spring Boot 3.x (Web, Validation, Data JPA, Actuator) | Bean Validation and `@ControllerAdvice` give R10 cleanly; Actuator gives observability without hand-rolling it. |
+| Language | Java 21 | Brief prefers Java. Built on JDK 22 with `maven.compiler.release=21`, which compiles against the **Java 21 API signatures** — a 22-only method cannot slip in unnoticed. Virtual threads (`spring.threads.virtual.enabled`) are the concrete reason for 21 over Boot's 17 baseline. |
+| Framework | Spring Boot **3.5.16** (Web, Validation, Data JPA, Actuator) | Bean Validation and `@ControllerAdvice` give R10 cleanly; Actuator gives observability without hand-rolling it. 3.5.x over the current 4.x major by deliberate choice — DEC-014. |
 | Database | PostgreSQL 16 | Real upserts (`ON CONFLICT`), covering indexes, honest query plans at volume. |
 | Migrations | Flyway | Schema is versioned and reviewable — the reviewer reads the DDL, not a guess at what Hibernate generated. `ddl-auto=validate`. |
 | Tests | JUnit 5, Testcontainers, RestAssured/MockMvc, AssertJ | Integration tests hit real Postgres so index and constraint behaviour is actually exercised. |

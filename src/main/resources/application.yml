@@ -1,0 +1,59 @@
+spring:
+  application:
+    name: weather-service
+
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:weather}
+    username: ${DB_USER:weather}
+    password: ${DB_PASSWORD:weather}
+
+  jpa:
+    hibernate:
+      # Flyway owns the schema. Hibernate only checks that the entities agree with it,
+      # so a drift between migration and entity fails at startup rather than at runtime.
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC          # DEC-010: everything stored and compared in UTC
+          batch_size: 100
+        order_inserts: true
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+  threads:
+    virtual:
+      enabled: true               # Java 21; ingestion and query are I/O-bound
+
+  jackson:
+    default-property-inclusion: non_null
+
+server:
+  error:
+    # Never leak internals to a caller. Errors go out as RFC 7807 problem detail.
+    include-stacktrace: never
+    include-message: never
+    include-binding-errors: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      show-details: always
+
+weather:
+  query:
+    min-span-days: 1
+    max-span-days: 31
+  retention:
+    buffer-days: 4                # retention = 31 + 4 = 35 days (DEC-012)
+
+logging:
+  level:
+    com.weatherstation: INFO

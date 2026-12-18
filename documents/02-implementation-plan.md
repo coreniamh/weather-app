@@ -159,8 +159,10 @@ the valid ones are lost.
 - A span that **straddles** the horizon (starts 40 days ago, ends 10 days ago) → 400. We reject
   rather than silently truncating to the part we still hold, because a partial answer presented
   as a complete one is the same failure in a quieter form.
-- Set `max-span-days` and `retention.days` to contradictory values in config → startup must fail
-  fast, proving the two cannot drift apart unnoticed.
+- Attempt to configure `retention.days` to contradict `max-span-days`. As built this is
+  **unrepresentable**, not merely validated: `WeatherProperties` exposes no retention-days
+  setter and derives it in `retentionDays()`, so the contradiction cannot be expressed in
+  config at all. Stronger than a startup check — assert the derivation instead (done in M0).
 
 **Risk:** the aggregate query is the one place a native query is justified, and therefore the one
 place injection could be introduced. Binding must be verified by test, not by inspection.

@@ -126,13 +126,30 @@ than to retrofit.
 
 ---
 
+### OI-08 — No runtime sensor registration
+**Status:** Out of scope · **Severity:** Medium
+
+The 500 sensors are seeded by a Flyway migration (DEC-015). Since ingestion refuses unknown IDs,
+commissioning sensor 501 currently requires a schema migration and a redeploy — fine for a fixed
+demo fleet, wrong for a real one.
+
+**How we would do it.** `POST /api/v1/admin/sensors` behind the same authentication as OI-02,
+taking `externalId`, `name`, `location` and `expectedIntervalSeconds`, plus `DELETE` as a
+deactivation (`active = false`) rather than a hard delete, so historical readings keep their
+foreign key and a decommissioned station stops alerting. Grouped with OI-02 because both are
+admin surface that only makes sense once OI-03 exists.
+
+---
+
 ## Found during Break steps
 
 > Populated as milestones complete. Each entry: what we tried, what happened, what we did.
 
 | ID | Milestone | What we tried | Result | Action |
 |---|---|---|---|---|
-| _(none yet — M0 not started)_ | | | | |
+| F-01 | M0 | Ran `mvn verify` with Docker running | **Failed.** Testcontainers could not find a Docker environment despite `docker info` succeeding. Cause: Colima serves its socket at `~/.colima/default/docker.sock`, and `/var/run/docker.sock` does not exist on this machine. Testcontainers does not read the active `docker context`. | Not a code defect — an environment one, but it would hit any reviewer not on Docker Desktop. Documented in the README with the two required env vars. Deliberately **not** hardcoded into the repo: a committed socket path would break Docker Desktop users, trading one broken setup for another. |
+| F-02 | M0 | Started the app with an unreachable database (`DB_PORT=59999`) | **Passed, with a caveat.** Fails fast in 2.4 s and the root cause is named verbatim ("Connection to 127.0.0.1:59999 refused"). But there is no `APPLICATION FAILED TO START` block — Spring has no FailureAnalyzer for this — so the operator reads 111 lines of stack trace to find it. | Accepted. Compose already orders startup with `depends_on: service_healthy`, so the realistic path does not hit this. A custom `FailureAnalyzer` is not worth the weight in a PoC. Logged rather than fixed. |
+| F-03 | M0 | Corrupt a Flyway migration checksum and restart | **Not run.** M0 ships no migrations — `V1__baseline.sql` arrives in M1 — so there is no checksum to corrupt. Flyway *was* verified as wired: it creates `flyway_schema_history` on startup, asserted by a test. | Moved to M1's Break step, where a real migration exists. Recorded here so the gap is visible rather than silently skipped. |
 
 ---
 

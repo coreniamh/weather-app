@@ -201,4 +201,44 @@ we accept what we can serve, and we serve what we accept.
 
 ---
 
+### DEC-014 — Spring Boot 3.5.16, not the current 4.x major
+**Milestone:** M0 · **Status:** Accepted
+
+**Context.** At scaffold time the current release was Spring Boot 4.2.1; the latest 3.x was
+3.5.16. Both baseline Java 17. The one compatibility risk worth checking — springdoc for the
+OpenAPI work in M6 — was cleared: springdoc 3.3.0 supports Boot 4.
+
+**Decision.** 3.5.16.
+
+**Why.** In a timeboxed build the deciding factor is depth of worked examples for the exact
+combination in use — Testcontainers + Flyway + JPA + Actuator. That is deepest on 3.x, so time
+goes into the domain rather than into integration friction. 3.5.x remains in active support.
+
+**Cost accepted.** Being one major behind invites "why not 4?". The answer is this entry: a
+deliberate risk trade, not inattention. Nothing in the design depends on Spring Framework 7.
+
+---
+
+### DEC-015 — Sensors are pre-registered; they cannot self-register on first reading
+**Milestone:** M1 · **Status:** Accepted
+
+**Context.** Ingestion could create a sensor row on first sight of an unknown `sensorId`
+(convenient) or require it to exist already (strict). The architecture seeds 500 via Flyway and
+M2 returns 404 for unknown IDs, but the reasoning was never written down — so the behaviour
+looked incidental rather than chosen. This entry closes that gap.
+
+**Decision.** Pre-registration. An unknown `sensorId` is a `404`, never an implicit insert.
+
+**Why.**
+- Auto-creation makes the fleet unbounded and attacker-controlled: anyone who can POST can mint
+  sensors, and a typo'd ID silently becomes a new "sensor" rather than an error the operator sees.
+- Sensor health (M4) depends on `expected_interval_seconds`, which a reading cannot supply. An
+  auto-created sensor would have no interval and so could never be found missing — the exact
+  failure the observability work exists to catch.
+- A typo'd ID failing loudly is the behaviour an operator wants from a third-party fleet.
+
+**Cost accepted.** Adding sensor 501 currently needs a migration — see OI-08.
+
+---
+
 <!-- Append new decisions here at each milestone's Reflect step. -->
