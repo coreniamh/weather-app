@@ -13,20 +13,20 @@ spring:
       # so a drift between migration and entity fails at startup rather than at runtime.
       ddl-auto: validate
     open-in-view: false
-    properties:
-      hibernate:
-        jdbc:
-          time_zone: UTC          # DEC-010: everything stored and compared in UTC
-          batch_size: 100
-        order_inserts: true
+    # No Hibernate tuning here on purpose. `batch_size` and `order_inserts` were set and were
+    # inert: nothing writes through Hibernate. Ingestion is JdbcTemplate.batchUpdate and
+    # aggregates are native SQL, so JPA only manages the small sensor register (DEC-033).
+    # Configuration that looks load-bearing and is not is worse than no configuration.
 
   flyway:
     enabled: true
     locations: classpath:db/migration
 
-  threads:
-    virtual:
-      enabled: true               # Java 21; ingestion and query are I/O-bound
+  # Virtual threads are deliberately NOT enabled. At 500 sensors -- 300 reporting every five
+  # minutes -- peak load is about one request a second, which Tomcat's platform threads handle
+  # without noticing. Switching them on with a blocking JDBC pool would make the default pool of
+  # 10 the real concurrency ceiling behind an unbounded queue of carrier-blocked tasks, which is
+  # a question to answer rather than a benefit to claim (DEC-034).
 
   jackson:
     default-property-inclusion: non_null

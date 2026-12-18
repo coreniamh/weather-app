@@ -22,10 +22,16 @@ import java.util.Objects;
  * four columns (DEC-002). Queries select individual metrics and bundles are frequently partial,
  * both of which the narrow shape handles without nullable columns or per-metric SQL.
  *
- * <p>Writes on the hot path do not go through this entity: ingestion uses a batched
- * {@code INSERT ... ON CONFLICT DO NOTHING} so that duplicates are absorbed by the database
- * rather than by a read-then-write race in the application. The entity exists for reads and so
- * that {@code ddl-auto=validate} fails the build if the migrations and the model drift apart.
+ * <p><b>Nothing reads or writes through this entity.</b> Ingestion uses a batched
+ * {@code INSERT ... ON CONFLICT DO NOTHING} so duplicates are absorbed by the database rather
+ * than by a read-then-write race, and aggregates are native SQL because grouping five metrics
+ * across 500 sensors is not work JPA should be asked to do.
+ *
+ * <p>Its one job is {@code ddl-auto=validate}: if a migration and this model drift apart, startup
+ * fails instead of some later query. That is a small job, and stating it plainly is the point —
+ * an earlier version of this comment claimed the entity "exists for reads", which stopped being
+ * true the moment the query path became native SQL. Its companion {@code ReadingRepository} was
+ * deleted for having no job at all (DEC-033).
  */
 @Entity
 @Table(name = "reading")

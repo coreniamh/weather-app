@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+          cache: maven
+
+      # No Docker setup step and no DOCKER_HOST override: ubuntu-latest ships a running daemon at
+      # the default socket, which is exactly what Testcontainers looks for. The socket workaround
+      # the README describes is a local Colima/Podman concern, and keeping it out of CI is the
+      # point -- this job proves the suite is green on a machine configured as Testcontainers
+      # expects, so a red run here is the project's fault rather than a developer's setup.
+      - name: Verify
+        run: ./mvnw --batch-mode --no-transfer-progress clean verify
+
+      - name: Build the image and run the demo end to end
+        run: |
+          docker compose up -d --build
+          ./scripts/demo.sh
+          docker compose down -v

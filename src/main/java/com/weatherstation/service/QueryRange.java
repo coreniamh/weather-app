@@ -65,8 +65,11 @@ public record QueryRange(Instant from, Instant to) {
 
         if (span.compareTo(min) < 0) {
             throw new InvalidQueryException("Date range too short",
-                    ("The range %s to %s spans %s; the minimum is %d day(s). A shorter window "
-                            + "would report a statistic over too few readings to mean anything.")
+                    ("The range %s to %s spans %s; the minimum is %d day(s), as specified for "
+                            + "this service. Shorter windows are not refused because they would "
+                            + "be meaningless -- an hour of rainfall is a perfectly sensible "
+                            + "question -- but because the supported range is defined as one day "
+                            + "to a month. Lowering `weather.query.min-span-days` relaxes it.")
                             .formatted(from, to, describe(span), properties.query().minSpanDays()));
         }
         if (span.compareTo(max) > 0) {

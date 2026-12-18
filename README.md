@@ -22,7 +22,19 @@ Maven is not required; the project ships a wrapper (`./mvnw`).
 docker compose up --build
 ```
 
-Then:
+Then, to see it actually working — this seeds a day of readings and runs the brief's own example
+query against them:
+
+```bash
+./scripts/demo.sh
+```
+
+It prints the headline query returning real averages with units and sample counts, the same window
+as MIN/MAX/SUM, an idempotent replay, a range refused for falling outside retention, and a 404 for
+an unknown sensor. Every timestamp in it is generated relative to now, so it works whenever it is
+run.
+
+Or check liveness directly:
 
 ```bash
 curl localhost:9090/actuator/health   # actuator is on its own port, not 8080
@@ -52,6 +64,20 @@ Connection settings are overridable by environment variable: `DB_HOST`, `DB_PORT
 
 ## Tests
 
+> **Read this first if you use Colima, Podman or Rancher rather than Docker Desktop.**
+> Testcontainers looks for `/var/run/docker.sock` and does not read your active `docker context`,
+> so `./mvnw verify` fails with *"Could not find a valid Docker environment"* even though
+> `docker info` works. Export these first:
+>
+> ```bash
+> export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"   # adjust for your runtime
+> export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
+> ```
+>
+> Deliberately not committed: a hardcoded socket path would break Docker Desktop users, trading
+> one broken setup for another. CI runs without it, on a machine with the default socket
+> ([ci.yml](.github/workflows/ci.yml)).
+
 ```bash
 ./mvnw verify
 ```
@@ -59,20 +85,6 @@ Connection settings are overridable by environment variable: `DB_HOST`, `DB_PORT
 Integration tests start a real PostgreSQL via Testcontainers. They do **not** use H2: this design
 leans on `ON CONFLICT` upserts, covering indexes and concurrent-insert behaviour, none of which
 H2 reproduces faithfully, so an H2-green suite would prove nothing about the most likely bugs.
-
-### If you use Colima, Podman, or Rancher rather than Docker Desktop
-
-Testcontainers looks for `/var/run/docker.sock` and does not read your active `docker context`,
-so it will fail with *"Could not find a valid Docker environment"* even though `docker info`
-works. Point it at your socket:
-
-```bash
-export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"   # adjust for your runtime
-export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
-```
-
-This is deliberately not committed to the repo — a hardcoded socket path would break Docker
-Desktop users, trading one broken setup for another.
 
 ## Endpoints
 
@@ -82,7 +94,7 @@ Desktop users, trading one broken setup for another.
 | `POST /api/v1/readings/batch` | Available |
 | `GET /actuator/health` | Available **on port 9090**, with component details |
 | `GET /actuator/prometheus` | Available **on port 9090** |
-| `GET /api/v1/readings/query` | M3 |
+| `GET /api/v1/readings/query` | Available |
 | `GET /api/v1/sensors/health` | M4 |
 
 ### Submitting a reading
@@ -90,10 +102,14 @@ Desktop users, trading one broken setup for another.
 A station sends one sensor, one instant, and whatever metrics it managed to read:
 
 ```bash
+# The timestamp is generated, not written in: a reading older than the 35-day retention horizon
+# is refused, so a literal date pasted from a README eventually stops working.
+NOW=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+
 curl -X POST localhost:8080/api/v1/readings \
   -H 'Content-Type: application/json' \
   -d '{"sensorId":"SENSOR-001",
-       "recordedAt":"2026-12-18T10:05:00Z",
+       "recordedAt":"'"$NOW"'",
        "metrics":{"TEMPERATURE":8.4,"HUMIDITY":81.0,"PRESSURE":1012.3}}'
 
 # 201 {"accepted":3,"duplicatesIgnored":0,"rejectedCount":0,"rejected":[]}
@@ -174,10 +190,17 @@ Full reasoning lives in [documents/](documents/). The decisions most worth knowi
 ## Querying
 
 ```bash
-# The brief's example: average temperature and humidity for one sensor over the last week
-curl "localhost:8080/api/v1/readings/query\
-?sensorIds=SENSOR-001&metrics=TEMPERATURE,HUMIDITY&from=2026-12-11T12:00:00Z"
+# The brief's example: average temperature and humidity for one sensor over the last week.
+# `./scripts/demo.sh` runs this against seeded data if you want numbers rather than an empty set.
+WEEK_AGO=$(date -u -v-7d '+%Y-%m-%dT%H:00:00Z' 2>/dev/null || date -u -d '7 days ago' '+%Y-%m-%dT%H:00:00Z')
+
+curl --get localhost:8080/api/v1/readings/query \
+  --data-urlencode "sensorIds=SENSOR-001" \
+  --data-urlencode "metrics=TEMPERATURE,HUMIDITY" \
+  --data-urlencode "from=$WEEK_AGO"
 ```
+
+The response below shows the shape, with the dates it happened to be run on:
 
 ```json
 {

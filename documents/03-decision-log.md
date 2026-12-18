@@ -647,3 +647,55 @@ endpoints are unreachable. From inside the container network: full health with c
 That is the control working, rather than the control being described.
 
 **Cost accepted.** Two ports to operate instead of one, and a README that must say which is which.
+
+---
+
+### DEC-033 — JPA manages the sensor register; readings are SQL
+**Milestone:** M3b · **Status:** Accepted · **Origin:** external review question
+
+**Context.** A reviewer asked the fair question: "Why is JPA here at all?" Ingestion is
+`JdbcTemplate.batchUpdate`, aggregates are native SQL, `ReadingRepository` was an empty unused
+interface, and three Hibernate tuning properties were set on a path nothing writes through. On
+that evidence the whole of Hibernate was present to validate a schema Flyway already owns.
+
+**Decision.** Keep JPA for `Sensor` and delete everything it was not earning. `ReadingRepository`
+is gone. The `Reading` entity stays, with its only job stated plainly in its javadoc:
+`ddl-auto=validate` drift detection. `hibernate.jdbc.batch_size` and `order_inserts` are gone,
+having been inert.
+
+**The line, and why it falls there.** The sensor register is a small mutable set of 500 rows with
+identity, lifecycle and relationships — the thing an ORM is genuinely good at. Readings are an
+append-only time series written in batches and read only as aggregates, where an ORM is at best
+irrelevant and at worst an invitation to load 12 million rows into the JVM to average them. Using
+both, with the boundary drawn on what each is good at, is a smaller claim than using one
+everywhere and easier to defend than either purist position.
+
+**What was actually wrong before this.** Not the presence of JPA — the dead code and the inert
+configuration around it, which made it look like the ORM was carrying the write path when it was
+carrying nothing. Configuration that appears load-bearing and is not is worse than no
+configuration, because the next reader budgets for behaviour that does not exist.
+
+---
+
+### DEC-034 — Virtual threads are switched off
+**Milestone:** M3b · **Status:** Accepted · **Origin:** external review question
+
+**Context.** `spring.threads.virtual.enabled: true` was set with the comment "ingestion and query
+are I/O-bound". A reviewer asked what the pinning story was, given a blocking JDBC pool and no
+Hikari sizing anywhere.
+
+**Decision.** Remove the flag.
+
+**Why.** There is no load to justify it. 500 sensors, 300 of them on a five-minute cadence, is
+about one request a second at peak — a figure this project already computed in its own
+requirements analysis and then failed to apply here. Tomcat's platform threads handle that without
+noticing.
+
+**And the flag was not free.** With virtual threads over a blocking pool, Hikari's default of ten
+connections becomes the real concurrency ceiling, with carrier-blocked tasks queueing behind it
+effectively unbounded. That is a question to have an answer for, not a benefit to claim, and
+answering it properly would mean sizing the pool against a load that does not exist.
+
+**The general form.** The flag was enabled because it is modern and the workload is nominally
+I/O-bound, which is true and irrelevant. A performance switch with no measured load behind it is
+decoration, and decoration that changes failure modes under contention is worse than none.
