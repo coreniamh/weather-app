@@ -37,6 +37,13 @@ sensor/metric/timestamp (narrow).
   silently changes meaning depending on how many sensors report that metric.
 - A sixth metric type is a new enum constant, not an `ALTER TABLE` on a 100M-row table.
 
+**Correction made during M1.** This entry originally claimed a sixth metric type would be "a new
+enum constant, not an `ALTER TABLE`". Slightly overclaimed: the schema as built carries a CHECK
+constraint listing valid metrics, so a new metric needs a one-line constraint swap too. The
+contrast with the wide model still holds and is still the point — swapping a constraint
+(instant with `NOT VALID`) is in a different class from adding a column to a 100M-row table —
+but the honest phrasing is "a cheap migration", not "no migration".
+
 **Cost we accepted.** ~4x the row count: ~346k rows/day, ~126M/year. At this volume Postgres with
 the covering indexes is comfortable. If it stopped being comfortable the answer is monthly range
 partitioning on `recorded_at`, not a change of model — recorded as OI-05.
@@ -238,6 +245,49 @@ looked incidental rather than chosen. This entry closes that gap.
 - A typo'd ID failing loudly is the behaviour an operator wants from a third-party fleet.
 
 **Cost accepted.** Adding sensor 501 currently needs a migration — see OI-08.
+
+---
+
+### DEC-016 — The unique constraint and the covering index are one index
+**Milestone:** M1 · **Status:** Accepted · **Changed from the original design**
+
+**Context.** The architecture document originally specified a `UNIQUE (sensor_id, metric,
+recorded_at)` table constraint *plus* a separate covering index on the same three columns with
+`INCLUDE (value)`. Writing the migration made the duplication obvious: a unique constraint *is*
+an index, so that design maintains two near-identical B-trees on every insert.
+
+**Decision.**
+`CREATE UNIQUE INDEX uq_reading_dedup ON reading (sensor_id, metric, recorded_at) INCLUDE (value)`.
+
+**Why it works.** PostgreSQL 11+ permits `INCLUDE` columns on a unique index: uniqueness is
+enforced on the key columns only and the included column rides along in the leaf. `ON CONFLICT
+(sensor_id, metric, recorded_at)` infers against the key columns and is unaffected. One index
+therefore gives idempotent ingestion *and* an index-only scan for per-sensor aggregates.
+
+**Consequence.** Two indexes on `reading` instead of three, and one less to maintain per write.
+Asserted by a test that reads `pg_indexes`: an index described only in a document is not an index.
+
+---
+
+### DEC-017 — Value finiteness is enforced by the database, not only the application
+**Milestone:** M1 · **Status:** Accepted
+
+**Context.** `MetricType.accepts()` already rejects NaN, infinities and out-of-range values, so a
+database constraint is redundant for as long as the application is correct.
+
+**Decision.** Add `ck_reading_value_finite` anyway.
+
+**Why.** The failure mode is uniquely bad. PostgreSQL stores NaN without complaint and orders it
+as equal to itself, and one stored NaN makes every SUM and AVG over any range containing it
+return NaN. That is silent, retroactive corruption of query results from a single row, and
+nothing reports it — the API keeps returning 200 OK with a meaningless number. Constraints are
+cheap; this class of bug is not.
+
+A test drops the constraint, inserts a NaN beside a good reading, asserts the average comes back
+NaN, then restores it. The demonstration is the justification.
+
+**Not extended to the per-metric ranges.** Those stay in the enum alone: range limits are policy
+and will plausibly change, whereas finiteness is arithmetic and will not.
 
 ---
 

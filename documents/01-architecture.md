@@ -55,17 +55,44 @@ CREATE TABLE reading (
     value       DOUBLE PRECISION NOT NULL,
     recorded_at TIMESTAMPTZ      NOT NULL,   -- when the sensor measured it
     received_at TIMESTAMPTZ      NOT NULL DEFAULT now(),  -- when we stored it
-    CONSTRAINT uq_reading_dedup UNIQUE (sensor_id, metric, recorded_at)
+
+    CONSTRAINT ck_reading_metric CHECK (
+        metric IN ('TEMPERATURE','HUMIDITY','PRESSURE','WIND_SPEED','RAINFALL')),
+    CONSTRAINT ck_reading_value_finite CHECK (
+        value <> 'NaN'::float8
+        AND value <> 'Infinity'::float8
+        AND value <> '-Infinity'::float8)
 );
 
--- Covering index: serves the per-sensor aggregate as an index-only scan.
-CREATE INDEX idx_reading_sensor_metric_time
-    ON reading (sensor_id, metric, recorded_at DESC) INCLUDE (value);
+-- Dedup AND the per-sensor aggregate path, in one index (DEC-016).
+CREATE UNIQUE INDEX uq_reading_dedup
+    ON reading (sensor_id, metric, recorded_at) INCLUDE (value);
 
 -- Serves "all sensors" queries, which cannot use the leading sensor_id column above.
 CREATE INDEX idx_reading_metric_time
-    ON reading (metric, recorded_at DESC) INCLUDE (sensor_id, value);
+    ON reading (metric, recorded_at) INCLUDE (sensor_id, value);
 ```
+
+Two index decisions changed once the schema was actually built, both recorded as DEC-016:
+
+- **The unique constraint and the covering index became one object.** PostgreSQL allows
+  `INCLUDE` columns on a unique index, and `ON CONFLICT` infers against its key columns, so a
+  single index both enforces dedup and carries `value` in the leaf for index-only aggregate
+  scans. Declaring them separately would maintain two near-identical B-trees on every write.
+- **`DESC` was dropped.** It was cargo-culted from "latest first" thinking. These indexes serve
+  *range* aggregates and PostgreSQL scans a B-tree in either direction at equal cost, so the
+  modifier bought nothing. It would matter only for `ORDER BY ... DESC LIMIT n`, which this API
+  does not have.
+
+Why CHECK constraints when the application already validates:
+
+- `ck_reading_value_finite` is the one that earns its place. PostgreSQL accepts `NaN` and orders
+  it as equal to itself, and a **single** stored `NaN` makes every `SUM` and `AVG` over any
+  range containing it return `NaN` — silent, retroactive corruption of query results from one
+  bad row, reported by nothing. A test drops the constraint to demonstrate exactly that, then
+  restores it.
+- `ck_reading_metric` is defence in depth behind the enum, kept in step with it by a test that
+  compares the enum constants against the live constraint definition in both directions.
 
 ### Why two timestamps
 

@@ -4,56 +4,35 @@ import com.weatherstation.config.WeatherProperties;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.testcontainers.containers.PostgreSQLContainer;
-import org.testcontainers.junit.jupiter.Container;
-import org.testcontainers.junit.jupiter.Testcontainers;
-
-import javax.sql.DataSource;
-import java.sql.ResultSet;
-import java.sql.Statement;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * M0 smoke test: the application starts against a real PostgreSQL, Flyway initialises, and
- * configuration binds. Tests run against real Postgres rather than H2 by deliberate choice
- * (DEC-011) — the behaviour this design leans on is not faithfully emulated by H2.
+ * Smoke test: the application starts against a real PostgreSQL, Flyway runs, and configuration
+ * binds. Because {@code ddl-auto=validate} is set, a passing context load is itself the
+ * assertion that the JPA entities and the Flyway migrations agree.
  */
-@SpringBootTest
-@Testcontainers
-class WeatherApplicationTests {
-
-    @Container
-    @ServiceConnection
-    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+class WeatherApplicationTests extends AbstractIntegrationTest {
 
     @Autowired
     WeatherProperties properties;
 
     @Autowired
-    DataSource dataSource;
+    JdbcTemplate jdbcTemplate;
 
     @Test
-    @DisplayName("application context starts against a real PostgreSQL")
+    @DisplayName("context starts, which also proves entities match the migrated schema")
     void contextLoads() {
-        assertThat(postgres.isRunning()).isTrue();
+        assertThat(POSTGRES.isRunning()).isTrue();
     }
 
     @Test
-    @DisplayName("Flyway initialises and owns the schema history")
-    void flywayInitialises() throws Exception {
-        try (var connection = dataSource.getConnection();
-             Statement statement = connection.createStatement();
-             ResultSet rs = statement.executeQuery(
-                     "SELECT count(*) FROM information_schema.tables " +
-                     "WHERE table_name = 'flyway_schema_history'")) {
-            assertThat(rs.next()).isTrue();
-            assertThat(rs.getInt(1))
-                    .as("Flyway must have created its history table")
-                    .isEqualTo(1);
-        }
+    @DisplayName("Flyway applied every migration")
+    void flywayApplied() {
+        Integer applied = jdbcTemplate.queryForObject(
+                "SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class);
+        assertThat(applied).as("V1 baseline and V2 seed").isEqualTo(2);
     }
 
     @Test

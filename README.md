@@ -3,8 +3,9 @@
 A REST API that ingests weather metrics from a fleet of sensors and answers aggregate queries
 over them.
 
-> **Status: M0 complete (scaffold).** The project builds, starts against PostgreSQL, and runs
-> its test suite. The ingestion and query endpoints arrive in M2 and M3 — see
+> **Status: M1 complete (domain model and persistence).** The schema, the 500-sensor fleet and
+> idempotent batched ingestion exist and are tested against real PostgreSQL. There are no HTTP
+> endpoints for readings yet — those arrive in M2 and M3. See
 > [documents/02-implementation-plan.md](documents/02-implementation-plan.md) for the milestone
 > plan and [What is not done yet](#what-is-not-done-yet) below.
 
@@ -93,7 +94,15 @@ Full reasoning lives in [documents/](documents/). The decisions most worth knowi
   both clean — at roughly 4x the row count, which the volume comfortably absorbs. (DEC-002)
 - **Deduplication keys on `(sensor_id, metric, recorded_at)`.** Ingestion is idempotent via
   `ON CONFLICT DO NOTHING`, so a sensor replaying a cached payload is a no-op rather than an
-  error — which is what the offline-backfill case actually needs. (DEC-004)
+  error — which is what the offline-backfill case actually needs. Proven by a test in which ten
+  threads race to insert the same reading and exactly one row results, with no exception
+  reaching any caller. (DEC-004)
+- **The dedup constraint and the aggregate covering index are the same index.** A unique index
+  with `INCLUDE (value)` enforces idempotency and serves per-sensor aggregates as index-only
+  scans, rather than maintaining two B-trees over the same columns. (DEC-016)
+- **NaN is refused at the column, not just in code.** One stored `NaN` would make every `SUM`
+  and `AVG` over any range containing it return `NaN` — silent, retroactive corruption that
+  nothing would report. (DEC-017)
 - **Two timestamps per reading.** `recorded_at` is the sensor's measurement time;
   `received_at` is ours. Without the split, a legitimate backfill is indistinguishable from a
   late duplicate, and a sensor dumping six-hour-old data would look healthy. (DEC-007)

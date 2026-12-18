@@ -159,6 +159,76 @@ change was an improvement, and it was written down either way.
 
 ---
 
+---
+
+## Session 4 — M1 domain and persistence (2026-12-18)
+
+### L-12 — The written schema specified three indexes where two would do
+
+**What happened.** The architecture document called for a `UNIQUE` table constraint on
+`(sensor_id, metric, recorded_at)` *plus* a separate covering index on the same three columns
+with `INCLUDE (value)`. Writing the migration exposed it: a unique constraint is implemented as
+an index, so the design maintained two near-identical B-trees on every insert — plus the
+all-sensors index, three in total.
+
+**Done instead.** One `CREATE UNIQUE INDEX ... INCLUDE (value)`. PostgreSQL enforces uniqueness
+on the key columns while carrying `value` in the leaf, and `ON CONFLICT` infers against the key
+columns regardless, so a single object does both jobs (DEC-016).
+
+**Also corrected.** The same block specified `recorded_at DESC`. That was cargo-culted from
+"latest first" intuition — these indexes serve range aggregates, and a B-tree scans in either
+direction at equal cost. Dropped.
+
+**Method note.** Neither error would have been caught by a test: three indexes work, and `DESC`
+works. Only implementing the design surfaced them. Plans written before code are worth having,
+but they are drafts, and the implementation is entitled to correct them.
+
+### L-13 — A documented claim was overstated and was corrected rather than defended
+
+**What happened.** DEC-002 justified the narrow table partly by claiming a sixth metric type
+would be "a new enum constant, not an `ALTER TABLE`". Adding the `ck_reading_metric` CHECK
+constraint made that false: a new metric now needs a constraint swap too.
+
+**Done instead.** The constraint was kept — defence in depth behind the enum is worth more than
+a tidy sentence — and DEC-002 was amended to say "a cheap migration" instead. The underlying
+contrast with the wide model survives intact; the overclaim did not.
+
+**Why it is logged.** The tempting move was to drop the constraint so the document stayed
+correct. Letting documentation dictate engineering is backwards; correcting the document is the
+cheaper and more honest repair.
+
+### L-14 — Two break cases were invented beyond the written plan, and one found a real defect
+
+**What happened.** The plan's M1 Break list covered concurrency, cross-metric collisions, future
+timestamps and NaN. Two more were added while building, on the reasoning that *anything which
+quietly alters a timestamp corrupts the dedup key*: sub-microsecond precision, and JVM timezone
+sensitivity.
+
+**Result.** The timezone case passed and turned DEC-010's assertion into evidence. The precision
+case **failed**: three `Instant`s 400 ns and 600 ns apart became two rows, because `TIMESTAMPTZ`
+rounds to microseconds and the rounded value is the dedup key. Harmless for weather data,
+genuinely dangerous for anyone reusing the schema at high frequency. Logged as F-05 with both
+the limit and the surviving resolution pinned by tests.
+
+**Method note.** The written Break list is a floor, not a ceiling. The defect lived in a
+property the plan never thought to question — that an `Instant` means the same thing after a
+round trip.
+
+### L-15 — A test that deliberately breaks the system to justify a constraint
+
+**What happened.** `ck_reading_value_finite` looked redundant: `MetricType.accepts()` already
+rejects NaN before anything reaches SQL.
+
+**Done instead.** Kept it, and wrote a test that *drops* the constraint, inserts a NaN beside a
+good reading, and asserts `avg(value)` returns NaN — then restores the constraint. The
+justification for the constraint is a demonstration of what happens without it, which is far
+more durable than a comment asserting that it matters.
+
+**Why it matters here.** The failure mode is silent and retroactive: one bad row makes every
+aggregate over any range containing it meaningless, and the API keeps returning 200 OK.
+
+---
+
 <!-- Append at each milestone's Reflect step. Prefer entries where the first answer was wrong. -->
 
 ## Template
