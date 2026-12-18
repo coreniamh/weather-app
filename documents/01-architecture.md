@@ -200,6 +200,13 @@ discard the other 499.
 **Batch cap: 1,000 bundles per request.** Exceeding it is a `413` with a message stating the cap,
 not a silent truncation. Unbounded dumps are out of scope (see `04-open-issues.md` OI-01).
 
+**Body cap: 4 MiB per request**, enforced in two layers (DEC-022). A declared `Content-Length`
+over the cap is refused without reading a byte; every body is then also read through a counting
+stream that fails on the read crossing the limit. The second layer is the enforcement — the
+first only makes the common case cheap and its error message exact. The cap and the batch limit
+guard different things: the batch limit bounds the *work* a request causes, the byte cap bounds
+the *memory needed to receive it*, which is spent before any bundle has been counted.
+
 ### Query
 ```
 GET /api/v1/readings/query
@@ -266,6 +273,7 @@ clients get one consistent error shape:
 | `from` earlier than the 35-day retention horizon | 400, naming the horizon |
 | Unknown sensor ID in a query | 404 |
 | Batch over the cap | 413 |
+| Body over 4 MiB, declared or chunked | 413 |
 | Batch partially valid | 207 |
 | Anything unhandled | 500, with a correlation ID logged and returned, never a stack trace |
 

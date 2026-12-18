@@ -60,6 +60,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
             HttpMessageNotReadableException ex, HttpHeaders headers,
             HttpStatusCode status, WebRequest request) {
 
+        // The byte cap fires inside the parser, so the converter has already rewrapped it as a
+        // "malformed body". Recognising it here is what keeps an oversized body a 413 instead of
+        // a 400 that blames the client's JSON for being unreadable when it was never read.
+        RequestBodyTooLargeException tooLarge = unwrapTooLarge(ex);
+        if (tooLarge != null) {
+            return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
+                    .body(bodyTooLarge(tooLarge));
+        }
+
         ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
         problem.setTitle("Malformed request body");
         problem.setDetail(describe(ex));
@@ -102,6 +111,46 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                         : "[" + reference.getIndex() + "]")
                 .collect(Collectors.joining("."));
         return path.isBlank() ? "(root)" : path;
+    }
+
+    /**
+     * Walks the cause chain for the byte cap. {@code getMostSpecificCause} is not enough: when
+     * Jackson is mid-array the stream failure can sit under a parse exception of its own, so the
+     * most specific cause is Jackson's, not ours.
+     */
+    private RequestBodyTooLargeException unwrapTooLarge(Throwable ex) {
+        for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+            if (cause instanceof RequestBodyTooLargeException tooLarge) {
+                return tooLarge;
+            }
+            if (cause.getCause() == cause) {
+                break;
+            }
+        }
+        return null;
+    }
+
+    private ProblemDetail bodyTooLarge(RequestBodyTooLargeException ex) {
+        ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.PAYLOAD_TOO_LARGE);
+        problem.setTitle("Payload Too Large");
+        problem.setDetail(("Request body exceeds the maximum of %d bytes. The request did not "
+                + "declare a Content-Length, so it was rejected part-way through and its full "
+                + "size is unknown. Split the backfill and resubmit; ingestion is idempotent, "
+                + "so resending bundles already stored is safe.")
+                .formatted(ex.limit()));
+        problem.setProperty("limit", ex.limit());
+        return problem;
+    }
+
+    /**
+     * The byte cap when it arrives unwrapped. Whether it is rewrapped depends on where in the
+     * body the limit was crossed — Spring's converter rewraps a parse-time failure but lets a
+     * bare {@code IOException} through from its empty-body probe — so both arrival routes are
+     * handled rather than assuming which one fires.
+     */
+    @ExceptionHandler(RequestBodyTooLargeException.class)
+    public ResponseEntity<ProblemDetail> handleBodyTooLarge(RequestBodyTooLargeException ex) {
+        return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE).body(bodyTooLarge(ex));
     }
 
     @ExceptionHandler(BatchTooLargeException.class)

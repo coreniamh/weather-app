@@ -288,6 +288,61 @@ the failure was, in effect, an unplanned test of the future-timestamp guard, and
 
 ---
 
+### L-19 — The user closed a gap the AI had filed and moved on from
+**Milestone:** M2a · **Date:** 2026-12-18
+
+**Asked:** "Wrap the request input stream in a counting FilterInputStream that throws at 4 MiB,
+map that to 413, and add a real-HTTP test that sends a chunked 5 MiB body with no
+Content-Length."
+
+**Returned (at M2):** The AI had written the `Content-Length` check, noticed in its own Break
+step that a chunked request bypasses it, filed it as F-08 and declared it out of scope for a
+PoC.
+
+**Problem with it:** Filing the gap was right; the scoping was not. The fix is about sixty lines
+and the hole is reachable by *omitting a header*. "Documented, not fixed" is a reasonable
+disposition for work that is large or speculative, and a poor one for a guard that reads as
+enforcement but is not. The user, not the AI, made that call.
+
+**Done instead:** DEC-022. Counting stream, both body accessors wrapped, two layers kept for
+different reasons, verified at 5 MiB and 50 MiB over a real socket.
+
+**Decision/issue raised:** DEC-022, F-08 closed, F-10 and F-11 added.
+
+---
+
+### L-20 — The AI blamed its own new code for a failure its test payload caused
+**Milestone:** M2a · **Date:** 2026-12-18
+
+**Asked:** (same task) — the real-HTTP test failed on the chunked case.
+
+**Returned:** On the first real-HTTP run the chunked request died with a broken pipe, and a
+follow-up `curl` showed a **400** for *every* request, chunked or declared, small or large. The
+AI concluded that the new wrapper had broken the request-body path for the whole service and
+began reasoning about Tomcat's `CoyoteInputStream`, `available()` and `isReady()`.
+
+**Problem with it:** The wrapper was fine. The test and the `curl` commands posted a bare JSON
+array to `/api/v1/readings/batch`, which takes `{"readings":[...]}`. Jackson rejected the first
+token, so the body was never read far enough for the byte cap to fire; the 400 was correct and
+the broken pipe was its side effect. The suspicion was shaped by the fact that the wrapper was
+the newest code, which is exactly the bias to resist.
+
+**Done instead:** Stopped theorising and logged the actual exception. One line of the stack
+trace — *"Cannot deserialize value of type `BatchReadingRequest` from Array value"* — ended the
+investigation immediately. Payloads corrected; the wrapper was never changed.
+
+**Method note.** Two signals had already said the wrapper was innocent and both were read the
+wrong way round. All 26 MockMvc tests still passed, which the AI dismissed as "MockMvc does not
+exercise the wrapper" — true, but it also means those tests exercised the *payload shape*, and
+they were using the right one. And the symptom was a **declared-length** request failing, which
+the counting layer never touches. A guess costs nothing to make and nothing to check; the cheap
+check should come first.
+
+**Decision/issue raised:** None. Recorded because the diagnosis was wrong before it was right,
+and because the fix for a wrong diagnosis is evidence, not more reasoning.
+
+---
+
 <!-- Append at each milestone's Reflect step. Prefer entries where the first answer was wrong. -->
 
 ## Template

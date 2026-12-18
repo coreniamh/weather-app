@@ -344,8 +344,9 @@ whole array — so a 50 MB body is fully materialised in heap before anything co
 The cap limits work done on a request; only a byte limit limits the memory to receive it.
 Tomcat's own `maxPostSize` does not apply, covering form-encoded bodies rather than JSON.
 
-**Known weakness.** A chunked request sends no `Content-Length` and so slips past this check
-(F-08).
+**Known weakness, since fixed.** A chunked request sends no `Content-Length` and so slipped
+past this check (F-08). Closed in M2a by DEC-022; the `Content-Length` branch remains as a fast
+path, not as the enforcement.
 
 ---
 
@@ -367,3 +368,40 @@ one created anything.
 ---
 
 <!-- Append new decisions here at each milestone's Reflect step. -->
+
+---
+
+### DEC-022 — The byte cap is enforced by counting, not by trusting the client
+**Milestone:** M2a · **Status:** Accepted
+
+**Context.** DEC-020 added a byte cap read from `Content-Length`. F-08 recorded the hole: a
+chunked request declares no length, so the cap could not fire, and the body reached Jackson
+unbounded. A hostile client does not have to be clever to exploit that — it has to omit a header.
+
+**Decision.** Wrap the request body in a `FilterInputStream` that counts bytes and throws
+`RequestBodyTooLargeException` on the read that crosses the limit. Both `getInputStream()` and
+`getReader()` are wrapped, so the limit holds for the body rather than for one route to it. The
+`Content-Length` check stays in front as a fast path.
+
+**Why keep both.** They do different jobs. The declared-length check refuses a well-behaved
+client without reading a byte and can tell it the exact size it sent. The counter is what makes
+the cap true. Keeping only the counter would make every honest oversized upload pay for 4 MiB of
+transfer before being told; keeping only the header check is what F-08 was.
+
+**Why an `IOException` and not a `RuntimeException`.** It is thrown from `InputStream.read`,
+where the contract already permits exactly that type, and a servlet container is entitled to
+assume a read either returns bytes or fails with an `IOException`. The price is that it does not
+reach the exception handler as itself: Spring's message converter rewraps it as
+`HttpMessageNotReadableException`, so the handler walks the cause chain. Both arrival routes are
+handled rather than guessing which fires, because which one fires depends on where in the body
+the limit was crossed.
+
+**What the two paths report.** The declared path states the exact size; the counted path states
+only that the limit was exceeded, because the stream stopped before the body's true length was
+ever observed. Fabricating a number for symmetry would make one of the two messages a lie.
+
+**Measured.** A 50 MiB chunked body is refused in 0.25 s with ~33 MiB never transmitted (F-11).
+
+**Cost accepted.** Tomcat closes the connection after an incomplete read, so keep-alive is lost
+for that connection. The response is delivered first, which is what matters; the alternative —
+reading the whole body to keep the connection warm — defeats the purpose of the cap.

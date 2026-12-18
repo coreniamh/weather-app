@@ -119,6 +119,10 @@ discard the rest:
 The status code says what happened: **201** stored something new, **200** everything was already
 held, **207** partly stored, **400** nothing was usable, **413** batch or body too large.
 
+A request body over 4 MiB is refused whether or not it declares its length: a chunked upload is
+counted as it arrives and cut off mid-stream, so a 50 MiB dump is rejected after about a quarter
+of a second with most of it never transmitted.
+
 Valid metrics are `TEMPERATURE`, `HUMIDITY`, `PRESSURE`, `WIND_SPEED`, `RAINFALL`. Timestamps
 need an explicit offset — a reading with no zone is rejected rather than assumed to be UTC,
 because the timestamp is the deduplication key.
