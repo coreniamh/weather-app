@@ -19,6 +19,13 @@ import java.util.TimeZone;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+/*
+ * NOTE ON ISOLATION: the tests here mutate the JVM-wide default timezone and restore it in a
+ * finally block. That is process-global state, so these tests are correct only while surefire
+ * runs serially -- which it does, by default and deliberately. Enabling parallel execution would
+ * make any concurrently running test see a timezone it did not set. Flagged rather than fixed:
+ * the alternative, a forked JVM per class, costs more than the risk is worth at this size.
+ */
 /**
  * BREAK: the deduplication key is a timestamp, so anything that quietly alters a timestamp on
  * the way to disk can either merge two genuine readings or split one into two. DEC-010 claims

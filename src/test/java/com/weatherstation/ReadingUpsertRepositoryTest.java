@@ -176,6 +176,10 @@ class ReadingUpsertRepositoryTest extends AbstractIntegrationTest {
     void nanWouldPoisonAggregates() {
         // Demonstrates why the constraint above has to exist. Bypasses the guard deliberately to
         // show the consequence of not having it, then proves the guard blocks that path.
+        // NOT SAFE UNDER PARALLEL EXECUTION. This mutates the schema of the container every test
+        // class shares, and a JVM killed between here and the restore below leaves that database
+        // permanently without the constraint. Correct serially, which is how surefire is
+        // configured; if parallel execution is ever enabled, this test needs its own container.
         jdbcTemplate.update("ALTER TABLE reading DROP CONSTRAINT ck_reading_value_finite");
         try {
             jdbcTemplate.update(

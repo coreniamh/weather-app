@@ -28,7 +28,7 @@ class QueryRangeTest {
     private static final WeatherProperties PROPERTIES = new WeatherProperties(
             new WeatherProperties.Query(31, 1),
             new WeatherProperties.Retention(4),
-            new WeatherProperties.Ingest(1000, 4_194_304L, Duration.ofMinutes(5)));
+            new WeatherProperties.Ingest(1000, 4_194_304L, Duration.ofMinutes(5), 20, 100));
 
     /** now - 35 days: the oldest instant any query may start at. */
     private static final Instant HORIZON = NOW.minus(Duration.ofDays(35));

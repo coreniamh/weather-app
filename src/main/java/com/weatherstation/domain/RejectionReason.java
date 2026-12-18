@@ -28,5 +28,20 @@ public enum RejectionReason {
     OUTSIDE_RETENTION_WINDOW,
 
     /** A null value where a number was required. */
-    VALUE_MISSING
+    VALUE_MISSING,
+
+    /**
+     * One bundle named the same metric more than once.
+     *
+     * <p>Strict JSON duplicate-key detection (DEC-019) catches {@code {"temperature":8.4,
+     * "temperature":22.1}}, but it compares raw keys, and metric names are parsed
+     * case-insensitively — so {@code {"TEMPERATURE":8.4,"temperature":22.1}} passed the guard as
+     * two distinct keys and collided only once both had been normalised. Both values are
+     * rejected, because there is no basis for choosing between two contradictory readings for one
+     * instant (DEC-029).
+     */
+    DUPLICATE_METRIC,
+
+    /** A bundle carried more metric keys than a weather station could plausibly report. */
+    TOO_MANY_METRICS
 }

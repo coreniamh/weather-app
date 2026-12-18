@@ -119,6 +119,16 @@ discard the rest:
 The status code says what happened: **201** stored something new, **200** everything was already
 held, **207** partly stored, **400** nothing was usable, **413** batch or body too large.
 
+The ingestion body has the same shape at every status, which is why it is the one error in the
+service that is **not** `application/problem+json` — it is a per-item report, not a single problem
+with the request (DEC-030). `rejectedCount` is authoritative; `rejected` is truncated past 100
+examples.
+
+A bundle must name each metric once, whatever the casing. `{"TEMPERATURE":8.4,
+"temperature":22.1}` is refused rather than merged: two contradictory readings for one instant
+give no basis for choosing, and an earlier version silently kept one and reported the other as a
+duplicate (DEC-029).
+
 A request body over 4 MiB is refused whether or not it declares its length: a chunked upload is
 counted as it arrives and cut off mid-stream, so a 50 MiB dump is rejected after about a quarter
 of a second with most of it never transmitted.

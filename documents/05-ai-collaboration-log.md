@@ -401,6 +401,50 @@ one with "prove it rather than assume it", and the first attempt still assumed i
 
 ---
 
+### L-23 — A second AI session reviewed the work and found what this one had closed too early
+**Milestone:** M3a · **Date:** 2026-12-18
+
+**Asked:** The user ran an independent AI review session against the repository and passed its
+findings back for assessment.
+
+**Returned:** Nine findings plus doc drift. Three were already fixed by work the reviewer saw
+land mid-review. Six were real, and two were serious.
+
+**The one that matters (F-17).** `{"TEMPERATURE":8.4,"temperature":22.1}` returned
+`201 {"accepted":1,"duplicatesIgnored":1}` with 22.1 destroyed. This project had written DEC-019
+about strict JSON duplicate detection, tested the raw-duplicate case, and considered the question
+settled. It was not: Jackson compares raw keys and `MetricType.parse` is case-insensitive, so the
+collision happened *after* the guard and `ON CONFLICT DO NOTHING` absorbed a genuine reading as a
+replay. Both guards were individually correct. The gap was between them.
+
+**Problem with this session's own work:** the Break steps had asked "does the duplicate-key guard
+work?" and answered yes. The question that would have found this is "what can still collide after
+everything has been normalised?" — and having just written the normalisation, this session was
+the least likely reader to ask it. Reviewing your own assumptions mostly re-derives them.
+
+**Done instead:** Reproduced every finding before changing anything, including measuring the
+amplification (0.5 MB request → 3.8 MB response) rather than accepting the reviewer's number.
+Fixed F-17 and F-18 with tests that fail without the fix, plus F-19 through F-23. The reviewer's
+suggested fix for F-17 was "reject the collision **or** make parsing case-sensitive"; the second
+option was rejected, because real firmware sends lowercase and the leniency was never the bug.
+
+**Where the review was wrong or stale:** the failing test it opened with was this session's own
+payload-shape mistake, already fixed (L-20) — it had reviewed a working tree mid-change and said
+so. Its doc-drift point about the query guard being claimed before M3 was true when written and
+is now simply true, M3 having landed. Its reading of F-05 and DEC-016 as strengths was fair but
+is not a finding.
+
+**Decision/issue raised:** DEC-029, DEC-030, DEC-031; F-17 through F-23.
+
+**Method note.** The most valuable finding came from the one party that had not read this
+codebase while writing it. Two of the six real defects were invisible to a status-code assertion
+and one was invisible to any test that did not set a Turkish locale. That is an argument for
+adversarial review by someone — or something — with no memory of why the code looks the way it
+does, and it is worth saying plainly that this session's own Break discipline, which was thorough
+enough to find F-12 and F-13, did not find F-17.
+
+---
+
 <!-- Append at each milestone's Reflect step. Prefer entries where the first answer was wrong. -->
 
 ## Template

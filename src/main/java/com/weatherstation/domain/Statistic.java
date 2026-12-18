@@ -1,5 +1,6 @@
 package com.weatherstation.domain;
 
+import java.util.Locale;
 import java.util.Optional;
 
 /**
@@ -63,7 +64,7 @@ public enum Statistic {
             return Optional.empty();
         }
         try {
-            return Optional.of(valueOf(raw.trim().toUpperCase()));
+            return Optional.of(valueOf(raw.trim().toUpperCase(Locale.ROOT)));
         } catch (IllegalArgumentException ignored) {
             return Optional.empty();
         }

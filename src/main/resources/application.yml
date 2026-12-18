@@ -45,7 +45,10 @@ management:
         include: health,info,prometheus,metrics
   endpoint:
     health:
-      show-details: always
+      # Not `always`: with no security starter this endpoint is public, and the details include
+      # the absolute deployment path, disk capacity and the database product. Nothing an
+      # unauthenticated caller needs, and at odds with the rule that responses carry no internals.
+      show-details: when-authorized
 
 weather:
   query:
@@ -57,6 +60,8 @@ weather:
     max-batch-size: 1000
     max-request-bytes: 4194304    # 4 MiB; a full 1000-bundle batch is well under 1 MiB
     clock-skew-tolerance: PT5M
+    max-metrics-per-bundle: 20    # a station reports 5; the headroom is for typo'd keys
+    max-reported-rejections: 100  # rejectedCount stays truthful when this truncates the list
 
 logging:
   level:

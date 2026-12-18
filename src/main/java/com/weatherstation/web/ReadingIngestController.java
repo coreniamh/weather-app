@@ -55,6 +55,16 @@ public class ReadingIngestController {
      *   <li><b>201</b> everything accepted, something new was created</li>
      *   <li><b>200</b> everything accepted, all of it already held — an idempotent replay</li>
      * </ul>
+     *
+     * <p><b>The 400 here is deliberately not {@code application/problem+json}</b>, and it is the
+     * one error in the service that is not. A rejected ingestion is not a single problem with the
+     * request — it is a per-item report, with an index, a reason and a detail for every bundle or
+     * metric refused, and the same body shape whether the outcome was 201, 207 or 400. Forcing it
+     * into a {@code ProblemDetail} would either lose that detail or smuggle it into an extension
+     * property, and a client would then have to parse two shapes depending on how many items
+     * happened to fail. The cost is an inconsistency with every other error path, which is called
+     * out here and in the README rather than left for a client to discover by branching on
+     * content type (DEC-030).
      */
     private ResponseEntity<IngestResponse> respond(IngestResponse response) {
         boolean nothingStored = response.accepted() == 0 && response.duplicatesIgnored() == 0;

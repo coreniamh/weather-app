@@ -526,3 +526,80 @@ the one place the clock is read keeps every value derived from it consistent.
 
 **Cost.** The newest fraction of a second is excluded from a default query — below the resolution
 of any sensor in this fleet, which reports at best every five minutes.
+
+---
+
+### DEC-029 — A bundle must name each metric exactly once, however it spells it
+**Milestone:** M3a · **Status:** Accepted · **Origin:** external review
+
+**Context.** DEC-019 added strict JSON duplicate-key detection and was written up as the guard
+against a bundle contradicting itself. It is not sufficient, and the gap is instructive: Jackson
+compares **raw** keys, while `MetricType.parse` is deliberately case-insensitive. So
+`{"TEMPERATURE":8.4,"temperature":22.1}` passed the guard as two distinct keys and collided only
+after normalisation.
+
+**What actually happened.** Both rows were built, the second hit
+`ON CONFLICT (sensor_id, metric, recorded_at) DO NOTHING`, and the service answered
+`201 {"accepted":1,"duplicatesIgnored":1,"rejectedCount":0}`. A real reading was destroyed and
+reported as a routine replay. Worse than losing it quietly: `weather.readings.duplicates` is the
+counter an operator reads as "sensors are retrying", and it was being incremented by data loss.
+
+**Decision.** Group a bundle's raw keys by the metric they parse to, and reject every key of any
+metric named more than once, with reason `DUPLICATE_METRIC`. Both values go, because there is no
+basis for choosing between two contradictory readings for one instant. The rest of the bundle is
+unaffected.
+
+**Why not make parsing case-sensitive instead.** That would reject `temperature`, which real
+third-party firmware sends. Lenient parsing of input is right; the bug was the collision, not the
+leniency.
+
+**Why reject even when both values agree.** Merging identical values is lossless, but it makes a
+payload's validity depend on its data — the same request accepted or refused according to the
+numbers it carries. A flat rule is easier to document and to rely on.
+
+**What this says about the earlier design.** Two guards were each correct and the gap was between
+them. `ON CONFLICT DO NOTHING` is the right dedup primitive and strict key detection is the right
+parse guard; neither is wrong, but "absorb a duplicate silently" and "two keys may denote one
+metric" compose into silent data loss. Worth remembering that a guard's blind spot is rarely
+inside the guard.
+
+---
+
+### DEC-030 — The ingestion error body is not RFC 7807, deliberately
+**Milestone:** M3a · **Status:** Accepted · **Origin:** external review
+
+**Context.** Every error in the service is `application/problem+json`, except the 400 from an
+ingestion where nothing was usable, which returns an `IngestResponse` as `application/json`.
+
+**Decision.** Keep it, and state it rather than let a client discover it.
+
+**Why.** A rejected ingestion is not one problem with the request; it is a per-item report
+carrying an index, a reason and a detail for every bundle or metric refused — and the body shape
+is identical whether the outcome was 201, 207 or 400. Only the status differs. Forcing it into a
+`ProblemDetail` would either lose the per-item detail or smuggle it into an extension property,
+and a client would then parse two different shapes depending on how many items happened to fail.
+
+**Cost accepted.** One inconsistency with the rest of the API, now documented in the controller
+and the README. A client branching on content type must special-case ingestion.
+
+---
+
+### DEC-031 — `Sensor.active` governs expectation, not authorisation
+**Milestone:** M3a · **Status:** Accepted · **Origin:** external review question
+
+**Context.** `active` is never checked at ingestion, so a decommissioned station's readings are
+still stored. A reviewer asked whether that was intended; the javadoc implied it but the decision
+was never written down.
+
+**Decision.** Intended. `active` means "we expect this sensor to report", and it drives the
+staleness checks in M4 — it is not a permission to send data.
+
+**Why.** The two questions are genuinely separate. A sensor decommissioned today may still hold a
+fortnight of cached readings that are perfectly real, and refusing them would discard history to
+enforce a flag about the future. Equally, silence from an inactive sensor must not raise an alert,
+which is exactly what the flag is for.
+
+**Consequence, stated plainly.** Readings from an inactive sensor are stored and *do* appear in
+query results, because they are real measurements. What changes is that nobody is paged when the
+sensor stops. If the flag were ever needed as an authorisation control, that is a different
+feature and belongs with OI-03 (authentication), not here.

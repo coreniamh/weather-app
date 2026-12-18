@@ -104,6 +104,46 @@ class CountingInputStreamTest {
         }
     }
 
+    @Test
+    @DisplayName("BREAK: the reader path is counted too, not only the stream path")
+    void readerPathIsCounted() throws Exception {
+        // SizeLimitedRequestWrapper wraps getReader() as well as getInputStream(), on the
+        // argument that a future handler taking a String body reads the reader instead. That
+        // argument is worthless without a test, and this was the one path with no coverage.
+        jakarta.servlet.http.HttpServletRequest request =
+                new org.springframework.mock.web.MockHttpServletRequest() {
+                    @Override
+                    public jakarta.servlet.ServletInputStream getInputStream() {
+                        return new org.springframework.mock.web.DelegatingServletInputStream(
+                                source(LIMIT * 4));
+                    }
+                };
+
+        java.io.BufferedReader reader =
+                new SizeLimitedRequestWrapper(request, LIMIT).getReader();
+
+        assertThatThrownBy(() -> reader.read(new char[LIMIT * 4]))
+                .isInstanceOf(RequestBodyTooLargeException.class);
+    }
+
+    @Test
+    @DisplayName("an unparseable charset falls back to UTF-8 rather than failing as a 500")
+    void unknownCharsetFallsBack() throws Exception {
+        org.springframework.mock.web.MockHttpServletRequest request =
+                new org.springframework.mock.web.MockHttpServletRequest() {
+                    @Override
+                    public jakarta.servlet.ServletInputStream getInputStream() {
+                        return new org.springframework.mock.web.DelegatingServletInputStream(
+                                new ByteArrayInputStream("hello".getBytes()));
+                    }
+                };
+        // The charset name arrives from the client, so an invalid one must not become a 500.
+        request.setCharacterEncoding("not-a-charset");
+
+        assertThat(new SizeLimitedRequestWrapper(request, LIMIT).getReader().readLine())
+                .isEqualTo("hello");
+    }
+
     /** Reports how many bytes were genuinely pulled from it. */
     private static final class CountingTrackingStream extends InputStream {
 

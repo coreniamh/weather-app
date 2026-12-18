@@ -23,6 +23,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -89,7 +90,8 @@ public class IngestionService {
         UpsertOutcome outcome = rows.isEmpty() ? UpsertOutcome.EMPTY : upsertRepository.upsertAll(rows);
 
         record(outcome, rejected);
-        return IngestResponse.of(outcome.inserted(), outcome.duplicates(), rejected);
+        return IngestResponse.of(outcome.inserted(), outcome.duplicates(), rejected,
+                properties.ingest().maxReportedRejections());
     }
 
     /**
@@ -142,8 +144,70 @@ public class IngestionService {
             return;
         }
 
-        bundle.metrics().forEach((name, value) ->
-                validateMetric(name, value, bundle, index, sensor, recordedAt, rows, rejected));
+        if (bundle.metrics().size() > properties.ingest().maxMetricsPerBundle()) {
+            // Bounds the work and the response a single bundle can cause. The byte cap bounds
+            // what the parser allocates; this bounds everything after it, including the rejection
+            // list -- 20,000 unknown keys in one bundle produced a 3.8 MB response to a 0.5 MB
+            // request before this existed (F-18).
+            rejected.add(new RejectedReading(index, bundle.sensorId(), null,
+                    RejectionReason.TOO_MANY_METRICS,
+                    "bundle carries %d metric keys; the maximum is %d. An all-in-one station "
+                            .formatted(bundle.metrics().size(),
+                                    properties.ingest().maxMetricsPerBundle())
+                            + "reports at most " + MetricType.values().length + " metrics."));
+            return;
+        }
+
+        Set<String> contradictory = contradictoryMetricKeys(bundle.metrics().keySet());
+
+        bundle.metrics().forEach((name, value) -> {
+            if (contradictory.contains(name)) {
+                rejected.add(new RejectedReading(index, bundle.sensorId(), abbreviate(name),
+                        RejectionReason.DUPLICATE_METRIC,
+                        "this bundle names the same metric under more than one spelling; both "
+                                + "values are rejected because there is no basis for choosing "
+                                + "between two contradictory readings for one instant"));
+                return;
+            }
+            validateMetric(name, value, bundle, index, sensor, recordedAt, rows, rejected);
+        });
+    }
+
+    /**
+     * The raw keys of any metric this bundle names more than once.
+     *
+     * <p>Metric names parse case-insensitively, which is deliberate — third-party firmware is
+     * inconsistent about casing and rejecting {@code temperature} would be unhelpful. The
+     * consequence is that two distinct JSON keys can denote one metric, which Jackson's
+     * duplicate-key detection cannot see because it compares keys before they are parsed. Without
+     * this check both rows were built, the second collided with the first in the upsert, and
+     * {@code ON CONFLICT DO NOTHING} discarded a real reading while reporting it as an idempotent
+     * replay (DEC-029).
+     *
+     * <p>Collisions are rejected whether or not the two values agree. Making validity depend on
+     * the data would mean an identical payload is accepted or refused according to its numbers,
+     * which is harder to explain than a flat rule that a bundle names each metric once.
+     */
+    private Set<String> contradictoryMetricKeys(Set<String> rawKeys) {
+        Map<MetricType, List<String>> byMetric = new LinkedHashMap<>();
+        for (String name : rawKeys) {
+            MetricType.parse(name).ifPresent(metric ->
+                    byMetric.computeIfAbsent(metric, key -> new ArrayList<>()).add(name));
+        }
+        Set<String> contradictory = new LinkedHashSet<>();
+        byMetric.values().stream()
+                .filter(names -> names.size() > 1)
+                .forEach(contradictory::addAll);
+        return contradictory;
+    }
+
+    /**
+     * Caps an echoed metric name. The key comes from the request and can be as long as the body
+     * allows; repeating 100,000 characters of it helps nobody and is how a small request becomes
+     * a large response.
+     */
+    private static String abbreviate(String name) {
+        return name.length() <= 64 ? name : name.substring(0, 61) + "...";
     }
 
     private void validateMetric(String name,
@@ -157,7 +221,7 @@ public class IngestionService {
 
         Optional<MetricType> parsed = MetricType.parse(name);
         if (parsed.isEmpty()) {
-            rejected.add(new RejectedReading(index, bundle.sensorId(), name,
+            rejected.add(new RejectedReading(index, bundle.sensorId(), abbreviate(name),
                     RejectionReason.UNKNOWN_METRIC,
                     "unknown metric; expected one of " + List.of(MetricType.values())));
             return;

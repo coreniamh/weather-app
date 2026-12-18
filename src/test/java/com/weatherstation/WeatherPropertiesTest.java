@@ -18,7 +18,7 @@ class WeatherPropertiesTest {
         return new WeatherProperties(
                 new WeatherProperties.Query(maxSpanDays, 1),
                 new WeatherProperties.Retention(bufferDays),
-                new WeatherProperties.Ingest(1000, 4_194_304L, java.time.Duration.ofMinutes(5)));
+                new WeatherProperties.Ingest(1000, 4_194_304L, java.time.Duration.ofMinutes(5), 20, 100));
     }
 
     @Test
