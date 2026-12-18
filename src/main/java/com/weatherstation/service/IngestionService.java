@@ -1,0 +1,215 @@
+package com.weatherstation.service;
+
+import com.weatherstation.config.WeatherProperties;
+import com.weatherstation.domain.MetricType;
+import com.weatherstation.domain.RejectionReason;
+import com.weatherstation.domain.Sensor;
+import com.weatherstation.repository.ReadingRow;
+import com.weatherstation.repository.ReadingUpsertRepository;
+import com.weatherstation.repository.SensorRepository;
+import com.weatherstation.repository.UpsertOutcome;
+import com.weatherstation.web.dto.IngestResponse;
+import com.weatherstation.web.dto.ReadingBundleRequest;
+import com.weatherstation.web.dto.RejectedReading;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * Turns submitted bundles into stored readings.
+ *
+ * <h2>Why everything is validated before anything is written</h2>
+ *
+ * The implementation plan called for a transaction per bundle, so that one bad bundle in a
+ * backfill could not roll back the good ones. Validating the whole request first and then
+ * writing only the rows that survived achieves the same guarantee more cheaply: nothing invalid
+ * ever reaches SQL, so there is nothing to roll back, and the survivors go in as a single
+ * batched statement rather than one transaction per bundle.
+ *
+ * <p>The remaining failure mode — a pre-validated row rejected by the database anyway — would
+ * mean application validation and schema constraints disagree. That is a systemic bug, and
+ * failing the whole request loudly is the correct response to it, not partial success.
+ */
+@Service
+public class IngestionService {
+
+    private static final Logger log = LoggerFactory.getLogger(IngestionService.class);
+
+    private final SensorRepository sensorRepository;
+    private final ReadingUpsertRepository upsertRepository;
+    private final WeatherProperties properties;
+    private final Clock clock;
+    private final MeterRegistry meterRegistry;
+
+    public IngestionService(SensorRepository sensorRepository,
+                            ReadingUpsertRepository upsertRepository,
+                            WeatherProperties properties,
+                            Clock clock,
+                            MeterRegistry meterRegistry) {
+        this.sensorRepository = sensorRepository;
+        this.upsertRepository = upsertRepository;
+        this.properties = properties;
+        this.clock = clock;
+        this.meterRegistry = meterRegistry;
+    }
+
+    @Transactional
+    public IngestResponse ingest(List<ReadingBundleRequest> bundles) {
+        Instant now = Instant.now(clock);
+        Duration skew = properties.ingest().clockSkewTolerance();
+        Instant latestAcceptable = now.plus(skew);
+        Instant earliestAcceptable = now.minus(properties.retentionWindow());
+
+        Map<String, Sensor> fleet = resolveSensors(bundles);
+
+        List<ReadingRow> rows = new ArrayList<>();
+        List<RejectedReading> rejected = new ArrayList<>();
+
+        for (int index = 0; index < bundles.size(); index++) {
+            validateBundle(bundles.get(index), index, fleet,
+                    latestAcceptable, earliestAcceptable, rows, rejected);
+        }
+
+        UpsertOutcome outcome = rows.isEmpty() ? UpsertOutcome.EMPTY : upsertRepository.upsertAll(rows);
+
+        record(outcome, rejected);
+        return IngestResponse.of(outcome.inserted(), outcome.duplicates(), rejected);
+    }
+
+    /**
+     * One query for the whole request, not one per bundle. A 1000-bundle backfill would
+     * otherwise issue 1000 lookups to answer a question about at most 500 sensors.
+     */
+    private Map<String, Sensor> resolveSensors(List<ReadingBundleRequest> bundles) {
+        Set<String> externalIds = bundles.stream()
+                .map(ReadingBundleRequest::sensorId)
+                .filter(id -> id != null && !id.isBlank())
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+
+        if (externalIds.isEmpty()) {
+            return Map.of();
+        }
+        return sensorRepository.findAllByExternalIdIn(externalIds).stream()
+                .collect(Collectors.toMap(Sensor::getExternalId, Function.identity(),
+                        (a, b) -> a, HashMap::new));
+    }
+
+    private void validateBundle(ReadingBundleRequest bundle,
+                                int index,
+                                Map<String, Sensor> fleet,
+                                Instant latestAcceptable,
+                                Instant earliestAcceptable,
+                                List<ReadingRow> rows,
+                                List<RejectedReading> rejected) {
+
+        Sensor sensor = fleet.get(bundle.sensorId());
+        if (sensor == null) {
+            rejected.add(new RejectedReading(index, bundle.sensorId(), null,
+                    RejectionReason.UNKNOWN_SENSOR,
+                    "sensor is not registered; sensors are provisioned, not created on first reading"));
+            return;
+        }
+
+        Instant recordedAt = bundle.recordedAt();
+        if (recordedAt.isAfter(latestAcceptable)) {
+            rejected.add(new RejectedReading(index, bundle.sensorId(), null,
+                    RejectionReason.TIMESTAMP_IN_FUTURE,
+                    "recordedAt is further ahead than the permitted clock skew of "
+                            + properties.ingest().clockSkewTolerance()));
+            return;
+        }
+        if (recordedAt.isBefore(earliestAcceptable)) {
+            rejected.add(new RejectedReading(index, bundle.sensorId(), null,
+                    RejectionReason.OUTSIDE_RETENTION_WINDOW,
+                    "recordedAt is older than the " + properties.retentionDays()
+                            + "-day retention window, so no query could ever return it"));
+            return;
+        }
+
+        bundle.metrics().forEach((name, value) ->
+                validateMetric(name, value, bundle, index, sensor, recordedAt, rows, rejected));
+    }
+
+    private void validateMetric(String name,
+                                Double value,
+                                ReadingBundleRequest bundle,
+                                int index,
+                                Sensor sensor,
+                                Instant recordedAt,
+                                List<ReadingRow> rows,
+                                List<RejectedReading> rejected) {
+
+        Optional<MetricType> parsed = MetricType.parse(name);
+        if (parsed.isEmpty()) {
+            rejected.add(new RejectedReading(index, bundle.sensorId(), name,
+                    RejectionReason.UNKNOWN_METRIC,
+                    "unknown metric; expected one of " + List.of(MetricType.values())));
+            return;
+        }
+        MetricType metric = parsed.get();
+
+        if (value == null) {
+            rejected.add(new RejectedReading(index, bundle.sensorId(), name,
+                    RejectionReason.VALUE_MISSING, "value must not be null"));
+            return;
+        }
+        if (!Double.isFinite(value)) {
+            // Separated from the range check so the counter distinguishes a sensor reporting
+            // nonsense from a sensor reporting a plausible-but-wrong number.
+            rejected.add(new RejectedReading(index, bundle.sensorId(), name,
+                    RejectionReason.VALUE_NOT_FINITE, metric.rejectionReason(value)));
+            return;
+        }
+        if (!metric.accepts(value)) {
+            rejected.add(new RejectedReading(index, bundle.sensorId(), name,
+                    RejectionReason.VALUE_OUT_OF_RANGE, metric.rejectionReason(value)));
+            return;
+        }
+
+        rows.add(new ReadingRow(sensor.getId(), metric, value, recordedAt));
+    }
+
+    private void record(UpsertOutcome outcome, List<RejectedReading> rejected) {
+        if (outcome.inserted() > 0) {
+            counter("weather.readings.accepted").increment(outcome.inserted());
+        }
+        if (outcome.duplicates() > 0) {
+            counter("weather.readings.duplicates").increment(outcome.duplicates());
+        }
+        for (RejectedReading rejection : rejected) {
+            Counter.builder("weather.readings.rejected")
+                    .description("Metric values refused at ingestion, by cause")
+                    .tag("reason", rejection.reason().name())
+                    .register(meterRegistry)
+                    .increment();
+        }
+        if (!rejected.isEmpty()) {
+            // At WARN with the reasons, because a rising rejection rate is a sensor fault
+            // somebody needs to act on, not a client bug that will fix itself.
+            log.warn("Rejected {} metric value(s) during ingestion: {}",
+                    rejected.size(),
+                    rejected.stream()
+                            .collect(Collectors.groupingBy(RejectedReading::reason, Collectors.counting())));
+        }
+    }
+
+    private Counter counter(String name) {
+        return Counter.builder(name).register(meterRegistry);
+    }
+}

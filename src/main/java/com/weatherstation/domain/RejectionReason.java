@@ -1,0 +1,32 @@
+package com.weatherstation.domain;
+
+/**
+ * Why a single metric value was not stored.
+ *
+ * <p>A closed set rather than free text, for two reasons: it is the tag on the rejection
+ * counter, so an operator can see *which* failure is rising rather than only that something is
+ * failing; and it gives clients something stable to branch on, where a prose message is not.
+ */
+public enum RejectionReason {
+
+    /** The sensor id is not in the fleet. Sensors are pre-registered (DEC-015). */
+    UNKNOWN_SENSOR,
+
+    /** The metric name is not one this service records. */
+    UNKNOWN_METRIC,
+
+    /** Outside the plausible range for that metric — almost always a sensor fault. */
+    VALUE_OUT_OF_RANGE,
+
+    /** NaN or an infinity. Would poison every aggregate over the range (DEC-017). */
+    VALUE_NOT_FINITE,
+
+    /** Dated further ahead than clock skew can explain. */
+    TIMESTAMP_IN_FUTURE,
+
+    /** Older than the retention horizon, so no legal query could ever return it (DEC-013). */
+    OUTSIDE_RETENTION_WINDOW,
+
+    /** A null value where a number was required. */
+    VALUE_MISSING
+}

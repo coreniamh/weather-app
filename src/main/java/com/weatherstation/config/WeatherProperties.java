@@ -8,7 +8,7 @@ import org.springframework.validation.annotation.Validated;
 import java.time.Duration;
 
 /**
- * Configuration for query limits and data retention.
+ * Configuration for query limits, data retention and ingestion guards.
  *
  * <p>The retention horizon is <em>derived</em> from the maximum query span rather than
  * configured independently (DEC-012). Two separately configured numbers drift, and the day they
@@ -18,7 +18,7 @@ import java.time.Duration;
  */
 @Validated
 @ConfigurationProperties(prefix = "weather")
-public record WeatherProperties(@Valid Query query, @Valid Retention retention) {
+public record WeatherProperties(@Valid Query query, @Valid Retention retention, @Valid Ingest ingest) {
 
     public record Query(
             /** Longest queryable window, from the brief: "between one day and a month" (A4). */
@@ -30,6 +30,22 @@ public record WeatherProperties(@Valid Query query, @Valid Retention retention) 
     public record Retention(
             /** Slack above the max query span: cleanup cadence, late backfill, timezone edges. */
             @Min(0) int bufferDays) {
+    }
+
+    public record Ingest(
+            /** Largest accepted batch. Beyond this the client must split the dump (OI-01). */
+            @Min(1) int maxBatchSize,
+            /**
+             * Largest accepted request body. Guards the JSON parser, which would otherwise
+             * happily materialise an arbitrarily large array before any batch-size check runs.
+             */
+            @Min(1024) long maxRequestBytes,
+            /**
+             * How far ahead of our clock a sensor's timestamp may be before it is rejected.
+             * Sensor clocks drift; a small tolerance accepts that without accepting a reading
+             * dated next year.
+             */
+            Duration clockSkewTolerance) {
     }
 
     /** Readings older than this are unreachable by any legal query, so they may be deleted. */

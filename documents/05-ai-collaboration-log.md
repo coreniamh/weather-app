@@ -229,6 +229,65 @@ aggregate over any range containing it meaningless, and the API keeps returning 
 
 ---
 
+---
+
+## Session 5 — M2 ingestion API (2026-12-18)
+
+### L-16 — The plan's solution to partial batch failure was more complex than needed
+
+**What the plan said.** Use a transaction per bundle, so one bad bundle in a 500-item backfill
+cannot roll back the good ones. The milestone's Risk note called this out as the thing most
+likely to be got wrong.
+
+**What building it showed.** The premise was that invalid bundles would reach the database and
+fail there. They need not. Validating the whole request first and writing only the survivors
+gives the same guarantee with one batched statement instead of 500 transactions — and lets one
+query resolve every sensor in the request, where per-bundle transactions would have implied a
+lookup per bundle.
+
+**Done instead.** Validate-then-write, recorded as DEC-018, with the plan's risk note struck
+through rather than quietly dropped so the change of approach is visible.
+
+**What it does not solve, stated plainly.** A row that passes validation but is still refused by
+the database fails the entire request. That can only happen if validation and schema constraints
+disagree, which is a systemic bug — failing loudly is right, and partial success would disguise
+it. `MetricTypeSchemaTest` exists to keep the two in step.
+
+### L-17 — A plausible-looking API that does not work, caught only by running it
+
+**What happened.** Strict duplicate-key detection was wired with
+`StreamReadFeature.STRICT_DUPLICATE_DETECTION` — the current Jackson constant, and exactly what
+one would write from memory. The Spring context then refused to start: `Unknown feature class`.
+Spring's `Jackson2ObjectMapperBuilder` maps only the older `JsonParser.Feature` family.
+
+**Why it is worth logging.** The code compiled, read correctly, and was wrong. No amount of
+review would have caught it, because the mistake is in a compatibility boundary between two
+libraries rather than in the logic.
+
+**Second-order lesson.** The failure presented as 25 identical errors whose first reported cause
+named a *router bean* — JUnit's context-failure threshold had suppressed the original exception
+and reported the downstream collapse instead. Diagnosing it meant re-running a single test to
+get the real message. Worth knowing: when every test in a Spring class errors identically, the
+reported cause is usually not the cause.
+
+### L-18 — A failing test that was wrong about the code, not the other way round
+
+**What happened.** After the fix, 21 of 25 tests passed and `batchStored` failed. The temptation
+was to look for a bug in the batch endpoint.
+
+**What it actually was.** The test generated bundles timestamped 10:00–19:00 against a clock
+fixed at 12:00, so seven of them were genuinely in the future and the clock-skew guard correctly
+rejected them. The code was right; the fixture was wrong.
+
+**Done instead.** Fixed the fixture, and left a comment on it recording what the earlier version
+did and why it failed — a note that documents a working guard is worth more than a silently
+corrected literal.
+
+**Method note.** The default assumption on a red test should not be "the code is broken". Here
+the failure was, in effect, an unplanned test of the future-timestamp guard, and it passed.
+
+---
+
 <!-- Append at each milestone's Reflect step. Prefer entries where the first answer was wrong. -->
 
 ## Template

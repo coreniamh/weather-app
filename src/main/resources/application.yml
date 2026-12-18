@@ -53,6 +53,10 @@ weather:
     max-span-days: 31
   retention:
     buffer-days: 4                # retention = 31 + 4 = 35 days (DEC-012)
+  ingest:
+    max-batch-size: 1000
+    max-request-bytes: 4194304    # 4 MiB; a full 1000-bundle batch is well under 1 MiB
+    clock-skew-tolerance: PT5M
 
 logging:
   level:

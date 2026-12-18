@@ -115,8 +115,13 @@ data is idempotent.
 - **Assert no response body leaks a stack trace, SQL, or a class name.**
 
 **Risk:** the batch endpoint is where partial failure is easy to get wrong — specifically, letting
-one invalid bundle roll back the whole transaction. Transaction boundaries must be per-bundle or
-the valid ones are lost.
+one invalid bundle roll back the whole transaction. ~~Transaction boundaries must be per-bundle
+or the valid ones are lost.~~
+
+**Resolved differently (DEC-018).** Per-bundle transactions turned out to be the wrong tool.
+Validating the whole request first and writing only the survivors gives the same guarantee with
+one batched statement and one sensor lookup: nothing invalid ever reaches SQL, so there is
+nothing to roll back.
 
 ---
 

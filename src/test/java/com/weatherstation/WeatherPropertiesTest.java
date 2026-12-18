@@ -17,7 +17,8 @@ class WeatherPropertiesTest {
     private static WeatherProperties props(int maxSpanDays, int bufferDays) {
         return new WeatherProperties(
                 new WeatherProperties.Query(maxSpanDays, 1),
-                new WeatherProperties.Retention(bufferDays));
+                new WeatherProperties.Retention(bufferDays),
+                new WeatherProperties.Ingest(1000, 4_194_304L, java.time.Duration.ofMinutes(5)));
     }
 
     @Test

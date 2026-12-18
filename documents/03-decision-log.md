@@ -291,4 +291,79 @@ and will plausibly change, whereas finiteness is arithmetic and will not.
 
 ---
 
+### DEC-018 — Validate everything first, then write what survived
+**Milestone:** M2 · **Status:** Accepted · **Supersedes the written plan**
+
+**Context.** The plan called for a transaction per bundle, so that one invalid bundle in a
+500-item backfill could not roll back the 499 good ones.
+
+**Decision.** Validate the entire request up front, collect the rows that passed, and write
+those in a single batched statement.
+
+**Why it is better than the planned approach.** It gives the same guarantee for less: nothing
+invalid ever reaches SQL, so there is nothing to roll back, and the survivors go in as one
+batch rather than 500 transactions. Per-bundle transactions would also have made the sensor
+lookup per-bundle; instead one query resolves every sensor in the request.
+
+**The failure mode this leaves.** A row that passed application validation but is still refused
+by the database would fail the whole request. That can only happen if the validation rules and
+the schema constraints disagree — a systemic bug, for which failing loudly is correct and
+partial success would be a disguise. `MetricTypeSchemaTest` exists to keep those two in step.
+
+---
+
+### DEC-019 — A repeated JSON key is an error, not a last-one-wins
+**Milestone:** M2 · **Status:** Accepted
+
+**Context.** `{"TEMPERATURE": 8.4, "TEMPERATURE": 22.1}` is accepted by Jackson's defaults,
+which silently keep the last value.
+
+**Decision.** Enable strict duplicate detection; such a body is a 400.
+
+**Why.** The two values contradict each other and there is no principled way to choose. Keeping
+the last would store one real reading and discard another with nothing recorded to say it
+happened. For a service whose entire purpose is measurement, a silent arbitrary choice between
+two measurements is worse than a refusal the client can see and fix.
+
+**Implementation note.** Must be `JsonParser.Feature.STRICT_DUPLICATE_DETECTION`; Spring's
+`Jackson2ObjectMapperBuilder` does not recognise the newer `StreamReadFeature` equivalent and
+fails at context startup if given it (F-07).
+
+---
+
+### DEC-020 — A byte limit as well as a batch cap
+**Milestone:** M2 · **Status:** Accepted
+
+**Context.** The batch cap of 1000 bundles appeared to bound the work a request can cause.
+
+**Decision.** Add a servlet filter refusing bodies over 4 MiB by `Content-Length`, ahead of the
+parser.
+
+**Why the cap alone is not enough.** The cap is checked *after* Jackson has deserialised the
+whole array — so a 50 MB body is fully materialised in heap before anything counts the bundles.
+The cap limits work done on a request; only a byte limit limits the memory to receive it.
+Tomcat's own `maxPostSize` does not apply, covering form-encoded bodies rather than JSON.
+
+**Known weakness.** A chunked request sends no `Content-Length` and so slips past this check
+(F-08).
+
+---
+
+### DEC-021 — HTTP status is derived from what happened, not from whether the call "worked"
+**Milestone:** M2 · **Status:** Accepted
+
+**Decision.** `400` nothing usable · `207` partly stored, partly refused · `201` all stored,
+something new · `200` all accepted, all already held.
+
+**Why 207 matters.** A backfill where one bundle in 500 is bad is neither a success nor a
+failure, and reporting it as either loses information the client needs. A flat `201` hides the
+rejection; a `400` implies the other 499 were discarded, which would prompt a client to resend
+everything. `207` with a per-index `rejected` array says exactly what landed.
+
+**Why 200 is distinguished from 201.** A sensor resuming an interrupted backfill needs to tell
+"you already had this" from "I stored this" to know where to resume. Both are successes; only
+one created anything.
+
+---
+
 <!-- Append new decisions here at each milestone's Reflect step. -->
