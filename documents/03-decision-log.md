@@ -1,0 +1,204 @@
+# 03 — Decision Log
+
+ADR-style. One entry per decision that a reviewer could reasonably have made differently.
+Appended to at the Reflect step of every milestone.
+
+---
+
+### DEC-001 — Java 21 + Spring Boot 3 + PostgreSQL
+**Milestone:** M0 · **Status:** Accepted
+
+**Context.** Brief prefers Java and requires persistence; no other constraints.
+
+**Decision.** Java 21 (LTS, `maven.compiler.release=21` even though local JDK is 22), Spring Boot 3,
+PostgreSQL 16.
+
+**Alternatives.** Quarkus or Micronaut — faster startup, but Spring is the lingua franca for a
+reviewer reading unfamiliar code in fifteen minutes, and legibility matters more here than boot
+time. Plain JDBC — fewer layers, but hands back validation and transaction management for no gain.
+
+**Consequence.** Needs Docker to run. Mitigated by Compose and a documented one-command start.
+
+---
+
+### DEC-002 — Narrow reading table, not a wide bundle table
+**Milestone:** M1 · **Status:** Accepted
+
+**Context.** Sensors are all-in-one stations sending 1–5 metrics per bundle. Two models were
+available: one row per bundle with a nullable column per metric (wide), or one row per
+sensor/metric/timestamp (narrow).
+
+**Decision.** Narrow.
+
+**Why.**
+- Queries select *specific* metrics (R3). The narrow model filters on an indexed column; the wide
+  model needs a different column per metric and cannot be expressed as one clean grouped query.
+- Bundles are partial. Wide rows would be sparse with NULLs, and `AVG` over a nullable column
+  silently changes meaning depending on how many sensors report that metric.
+- A sixth metric type is a new enum constant, not an `ALTER TABLE` on a 100M-row table.
+
+**Cost we accepted.** ~4x the row count: ~346k rows/day, ~126M/year. At this volume Postgres with
+the covering indexes is comfortable. If it stopped being comfortable the answer is monthly range
+partitioning on `recorded_at`, not a change of model — recorded as OI-05.
+
+**Reversibility.** Low. This is the decision most expensive to change later, which is why it is
+argued rather than assumed.
+
+---
+
+### DEC-003 — PostgreSQL rather than a time-series database
+**Milestone:** M0 · **Status:** Accepted
+
+**Context.** This is time-series data, and TimescaleDB/InfluxDB are the obvious reach.
+
+**Decision.** Plain PostgreSQL.
+
+**Why.** The arithmetic does not justify it: ~1 write/sec average, ~126M rows/year. That is
+ordinary OLTP volume. A time-series extension buys automatic partitioning and continuous
+aggregates we do not yet need, at the cost of an extension the reviewer must install and that we
+would then be expected to defend in depth.
+
+**Trigger to revisit.** If M5 shows the all-sensors 30-day aggregate is too slow, the first move
+is a rollup table, and TimescaleDB's continuous aggregates become the natural next step.
+
+---
+
+### DEC-004 — Dedup key is `(sensor_id, metric, recorded_at)`, not sensor + value
+**Milestone:** M1 · **Status:** Accepted · **Supersedes an instruction given to us**
+
+**Context.** The brief we worked from said: "To prevent duplicates each payload will be
+timestamped, and we will index the sensor id and value."
+
+**Challenge.** Including `value` in a uniqueness key is incorrect:
+- Two legitimate readings routinely share a value. 8.4 °C at 09:00 and 8.4 °C at 09:05 are both
+  real. A unique key of `(sensor, value)` rejects the second.
+- Add the timestamp and `value` becomes redundant — `(sensor, metric, recorded_at)` is already
+  unique, so `value` only widens the index.
+- No requirement queries by value, so an index on it is write cost with no read benefit.
+
+**Decision.** `UNIQUE (sensor_id, metric, recorded_at)` with `INSERT ... ON CONFLICT DO NOTHING`.
+`metric` is in the key because one bundle legitimately produces several rows sharing a sensor and
+a timestamp.
+
+**Consequence.** Ingestion is idempotent, which is what the retry and backfill scenarios actually
+need. A replayed payload is a no-op, reported as `duplicatesIgnored` rather than an error.
+
+---
+
+### DEC-005 — `statistic` is a parameter defaulting to `AVG`
+**Milestone:** M3 · **Status:** Accepted
+
+Resolves the brief's internal contradiction (A1). `AVG` as the default makes the brief's own
+example query work with no `statistic` supplied.
+
+---
+
+### DEC-006 — Unspecified date range means the trailing 24 hours
+**Milestone:** M3 · **Status:** Accepted
+
+Resolves A2. Chosen over "newest single reading" to keep one response shape and keep MIN/MAX/SUM
+meaningful. `sampleCount` is returned so a thin aggregate is visible rather than misleading.
+
+**Known limitation.** A 24-hour sensor contributes one sample to the default window. Correct,
+but worth saying out loud.
+
+---
+
+### DEC-007 — Two timestamps: `recorded_at` and `received_at`
+**Milestone:** M1 · **Status:** Accepted
+
+Measurement time versus storage time. Required to tell a legitimate backfill from a late
+duplicate, and to keep sensor-health logic honest — health keys off `recorded_at`, so a sensor
+dumping six-hour-old data does not look healthy merely because bytes arrived.
+
+---
+
+### DEC-008 — Batch capped at 1,000 bundles, `207` for partial success
+**Milestone:** M2 · **Status:** Accepted
+
+A bounded batch covers the offline-backfill scenario without unbounded memory exposure.
+`207 Multi-Status` with per-index errors means one bad reading in a 500-item dump does not
+discard the other 499. Over the cap is `413` naming the limit, never a silent truncation.
+Unbounded dumps: OI-01.
+
+---
+
+### DEC-009 — Staleness as a multiple of each sensor's expected interval
+**Milestone:** M4 · **Status:** Accepted
+
+`1.5x` → LATE, `3x` → DOWN. One rule covers a 5-minute and a 24-hour sensor without
+special-casing; a fixed threshold cannot. Interval is per-sensor data, so a third reporting
+cadence needs no code change.
+
+---
+
+### DEC-010 — All timestamps stored and compared in UTC
+**Milestone:** M1 · **Status:** Accepted
+
+`TIMESTAMPTZ` throughout, `Instant` in Java, ISO-8601 with offset on the wire. Ireland observes
+DST; storing local time would make a date-range query ambiguous twice a year. Explicitly tested
+across a DST boundary in M3 rather than assumed.
+
+---
+
+### DEC-011 — Testcontainers against real Postgres, no H2
+**Milestone:** M0 · **Status:** Accepted
+
+`ON CONFLICT`, partial/covering indexes, and real concurrency behaviour are the load-bearing
+parts of this design. H2 emulates them differently or not at all, so H2-green tests would prove
+nothing about the thing most likely to be wrong. Cost: tests need Docker. Stated in the README.
+
+---
+
+### DEC-012 — Retain 35 days, derived from the maximum query span
+**Milestone:** M1 / M3 · **Status:** Accepted · **Raised by:** author, refined in review
+
+**Context.** The brief is silent on retention, so the default plan kept readings forever
+(~126M rows/year). The author observed that since the maximum queryable span is one month, data
+older than roughly that can never be returned, so retaining it is waste.
+
+**Challenge applied.** The original form of the argument — "max query range is a month, so keep
+five weeks" — conflates two different things. The brief bounds the *length* of a query window,
+not its *recency*: a request for 1–31 March is a valid 31-day span even in December. So the
+premise does not by itself justify deleting old data; it only justifies deleting data **if the
+API also refuses to be asked for it**.
+
+**Decision.** Retain 35 days **and** reject queries whose `from` precedes the horizon with a 400
+naming it. Retention is derived in configuration (`retention.days = max-span-days + buffer`)
+rather than set independently, and contradictory values fail at startup.
+
+**Why the guard is the load-bearing half.** Deleting without the guard turns a storage policy
+into a correctness bug: a query for six months ago would return `[]`, which is indistinguishable
+from "this sensor reported nothing then". A wrong answer that looks like a valid one is worse
+than an error, because nothing surfaces it.
+
+**Why 35 and not 31.** Four days of slack absorbs the cleanup job's cadence (a daily job leaves
+up to 24 h of over-retention), late-arriving backfill, and timezone edges.
+
+**Consequence.** Steady state ~12M rows / ~2.5 GB with indexes, reached at day 35 and constant
+thereafter. This converts the worst-case query from *unbounded and growing* to *bounded and
+constant*, which substantially weakens the case for partitioning (OI-07) and rollups (OI-06).
+
+**Trade-off accepted.** Historical analysis beyond 35 days becomes impossible. For a weather
+service that is a real loss, and a production system would archive to cold storage (Parquet on
+object storage) before deleting rather than discarding outright. Noted in OI-05.
+
+---
+
+### DEC-013 — Ingest rejects readings older than the retention horizon
+**Milestone:** M2 · **Status:** Accepted
+
+**Context.** With retention in place, a sensor offline for 50 days backfills readings that are
+already past the horizon.
+
+**Decision.** Reject them per-bundle with reason `OUTSIDE_RETENTION_WINDOW`, reusing the existing
+`207` partial-success machinery (DEC-008). In-window bundles from the same batch still persist.
+
+**Why.** Storing them writes rows that no query can return and that the cleanup job deletes on its
+next run. Rejecting also tells the operator their sensor was offline long enough to lose data —
+information that silently accepting would hide. This mirrors the existing future-timestamp guard:
+we accept what we can serve, and we serve what we accept.
+
+---
+
+<!-- Append new decisions here at each milestone's Reflect step. -->

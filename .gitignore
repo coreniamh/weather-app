@@ -1,0 +1,15 @@
+# Challenge brief — hiring company's material, must not be in a public repo
+*.pdf
+
+# Build
+target/
+!.mvn/wrapper/maven-wrapper.jar
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Local env
+.env
