@@ -603,3 +603,47 @@ which is exactly what the flag is for.
 query results, because they are real measurements. What changes is that nobody is paged when the
 sensor stops. If the flag were ever needed as an authorisation control, that is a different
 feature and belongs with OI-03 (authentication), not here.
+
+---
+
+### DEC-032 — Actuator listens on its own port, because a port needs no authentication
+**Milestone:** M3a · **Status:** Accepted · **Supersedes:** the first fix for F-19
+
+**Context.** F-19 found `/actuator/health` serving the absolute deployment path, free disk
+capacity and the database product to any unauthenticated caller. The first fix was
+`show-details: when-authorized`.
+
+**Why that first fix was wrong.** The user then confirmed authentication is out of scope (OI-03).
+With no security starter, nothing can ever *be* authorised, so `when-authorized` is permanently
+equivalent to `never`. It bought safety by removing the diagnostics the endpoint exists for: a
+bare `{"status":"DOWN"}` tells an operator nothing about which component failed, which is the one
+question health is asked. A control that only works by disabling the feature is not a control.
+
+**Decision.** Move the whole actuator to `management.server.port: 9090`. Restore
+`show-details: always`. `docker-compose.yml` publishes 9090 with a comment saying production
+removes that line.
+
+**Why this is the right shape of answer.** Authentication is one way to express "only some callers
+may see this"; a network boundary is another, and it is the one available when auth is out of
+scope. Deployed without the port mapping, every actuator endpoint is unreachable from outside
+while remaining fully available to a sidecar, a scraper or anything else inside the network. It
+needs no library, no filter chain and no credentials to enforce, and — the point that matters for
+a demo — it does not quietly stop being correct because OI-03 was never implemented.
+
+**It also closes the larger half of the same hole.** The review flagged health. Fixing it showed
+`/actuator/prometheus` was equally public, and the full metric set is considerably more revealing
+than health ever was: request rates, error counts, JVM internals, every counter this service
+defines. One port move covers both, and every endpoint added later.
+
+**Verified by test, on real sockets.** `ManagementPortTest` asserts actuator is absent from the
+API port, present with details on the management port, that the API is unaffected, and that the
+two ports actually differ — the last because a misconfiguration putting them back together would
+make every other assertion vacuously true.
+
+**Verified against a production-shaped deployment**, not only by unit test. Running the stack from
+a compose file with the 9090 mapping deleted, `docker ps` reports `0.0.0.0:8080->8080/tcp,
+9090/tcp` — exposed but unpublished. From the host: the API answers 200 and both actuator
+endpoints are unreachable. From inside the container network: full health with component details.
+That is the control working, rather than the control being described.
+
+**Cost accepted.** Two ports to operate instead of one, and a README that must say which is which.

@@ -445,6 +445,42 @@ enough to find F-12 and F-13, did not find F-17.
 
 ---
 
+### L-24 — The user rejected the AI's own security fix by answering a question about scope
+**Milestone:** M3a · **Date:** 2026-12-18
+
+**Asked:** "auth is out of scope, yes" — confirming OI-03 in response to DEC-031.
+
+**Returned (the AI's earlier fix):** F-19's information leak had been closed with
+`management.endpoint.health.show-details: when-authorized`, which reads like the textbook answer
+and was accepted without much thought.
+
+**Problem with it:** the user's confirmation made it wrong. With authentication permanently out of
+scope and no security starter on the classpath, nothing can ever be authorised, so
+`when-authorized` is `never` forever. The leak was closed by deleting the diagnostics the endpoint
+exists to provide — an operator facing `{"status":"DOWN"}` learns nothing about which component
+failed. The AI had reached for the setting that *names* the right policy rather than the one that
+*enforces* it under this project's actual constraints.
+
+**Done instead:** DEC-032 — the whole actuator moved to its own port, details restored, and
+`docker-compose.yml` publishing it with a comment saying production does not. A port is a boundary
+that needs no credentials to enforce, which is exactly what is available when auth is off the
+table.
+
+**What fixing it properly then exposed:** `/actuator/prometheus` was equally public and carries
+far more than health ever did. The review had flagged only health; taking the fix seriously
+surfaced the larger half of the same hole, and one port move covers both plus every endpoint added
+later.
+
+**Method note.** A four-word answer about scope invalidated a fix that had already been committed
+and written up. Worth noting that the first fix was not careless — it was the conventional
+mitigation, applied without checking whether its precondition held in this project. The general
+form: a security control that depends on a mechanism the project has explicitly declined to build
+is not a control, however standard it looks in isolation.
+
+**Decision/issue raised:** DEC-032 (supersedes the first fix for F-19), F-24.
+
+---
+
 <!-- Append at each milestone's Reflect step. Prefer entries where the first answer was wrong. -->
 
 ## Template

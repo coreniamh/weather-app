@@ -13,4 +13,7 @@ RUN addgroup -S app && adduser -S app -G app
 COPY --from=build /build/target/weather-service-*.jar app.jar
 USER app
 EXPOSE 8080
+# Management port. Documentation only -- EXPOSE publishes nothing by itself; docker-compose.yml
+# decides, and in production it does not map this one.
+EXPOSE 9090
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]

@@ -31,6 +31,12 @@ services:
       DB_PASSWORD: weather
     ports:
       - "8080:8080"
+      # Management port, published here for convenience while evaluating this demo.
+      # IN PRODUCTION THIS LINE IS REMOVED. Dropping it is the whole control: actuator then
+      # listens only inside the network, so health details and the Prometheus metric set are
+      # reachable by a sidecar or a scraper and by nobody else. That is why this needs no
+      # authentication to be safe, and why it stays correct when OI-03 is never implemented.
+      - "9090:9090"
 
 volumes:
   pgdata:

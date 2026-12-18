@@ -39,16 +39,28 @@ server:
     include-binding-errors: never
 
 management:
+  server:
+    # Actuator lives on its own port, away from the API (DEC-032).
+    #
+    # Authentication is out of scope for this demo (OI-03), which makes `show-details:
+    # when-authorized` equivalent to `never` -- nothing can ever be authorized, so it buys safety
+    # by destroying the diagnostics the endpoint exists for. A port is a boundary that needs no
+    # auth to enforce: deploy without publishing 9090 and every actuator endpoint, health details
+    # and the whole Prometheus metric set included, is unreachable from outside while staying
+    # fully available to anything inside the network.
+    #
+    # This also closes the larger half of the same hole: /actuator/prometheus was publicly
+    # readable too, and it carries far more operational detail than health ever did.
+    port: 9090
   endpoints:
     web:
       exposure:
         include: health,info,prometheus,metrics
   endpoint:
     health:
-      # Not `always`: with no security starter this endpoint is public, and the details include
-      # the absolute deployment path, disk capacity and the database product. Nothing an
-      # unauthenticated caller needs, and at odds with the rule that responses carry no internals.
-      show-details: when-authorized
+      # Safe again now that it is not on a published port, and needed: a bare {"status":"DOWN"}
+      # tells an operator nothing about which component failed.
+      show-details: always
 
 weather:
   query:

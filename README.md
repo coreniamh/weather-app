@@ -25,7 +25,7 @@ docker compose up --build
 Then:
 
 ```bash
-curl localhost:8080/actuator/health
+curl localhost:9090/actuator/health   # actuator is on its own port, not 8080
 # {"status":"UP", ...}
 ```
 
@@ -80,8 +80,8 @@ Desktop users, trading one broken setup for another.
 |---|---|
 | `POST /api/v1/readings` | Available |
 | `POST /api/v1/readings/batch` | Available |
-| `GET /actuator/health` | Available |
-| `GET /actuator/prometheus` | Available |
+| `GET /actuator/health` | Available **on port 9090**, with component details |
+| `GET /actuator/prometheus` | Available **on port 9090** |
 | `GET /api/v1/readings/query` | M3 |
 | `GET /api/v1/sensors/health` | M4 |
 
