@@ -79,13 +79,15 @@ public class IngestionService {
 
         Map<String, Sensor> fleet = resolveSensors(bundles);
 
-        List<ReadingRow> rows = new ArrayList<>();
+        List<PendingRow> pending = new ArrayList<>();
         List<RejectedReading> rejected = new ArrayList<>();
 
         for (int index = 0; index < bundles.size(); index++) {
             validateBundle(bundles.get(index), index, fleet,
-                    latestAcceptable, earliestAcceptable, rows, rejected);
+                    latestAcceptable, earliestAcceptable, pending, rejected);
         }
+
+        List<ReadingRow> rows = withoutContradictions(pending, rejected);
 
         UpsertOutcome outcome = rows.isEmpty() ? UpsertOutcome.EMPTY : upsertRepository.upsertAll(rows);
 
@@ -117,7 +119,7 @@ public class IngestionService {
                                 Map<String, Sensor> fleet,
                                 Instant latestAcceptable,
                                 Instant earliestAcceptable,
-                                List<ReadingRow> rows,
+                                List<PendingRow> rows,
                                 List<RejectedReading> rejected) {
 
         Sensor sensor = fleet.get(bundle.sensorId());
@@ -216,7 +218,7 @@ public class IngestionService {
                                 int index,
                                 Sensor sensor,
                                 Instant recordedAt,
-                                List<ReadingRow> rows,
+                                List<PendingRow> rows,
                                 List<RejectedReading> rejected) {
 
         Optional<MetricType> parsed = MetricType.parse(name);
@@ -246,7 +248,85 @@ public class IngestionService {
             return;
         }
 
-        rows.add(new ReadingRow(sensor.getId(), metric, value, recordedAt));
+        rows.add(new PendingRow(index, bundle.sensorId(), name,
+                new ReadingRow(sensor.getId(), metric, value, recordedAt)));
+    }
+
+    /**
+     * A validated row, still carrying where in the request it came from.
+     *
+     * <p>The index is the whole reason this type exists: a {@link ReadingRow} is addressed to the
+     * database and has no idea which bundle produced it, but a rejection has to name one.
+     */
+    private record PendingRow(int index, String sensorId, String metricName, ReadingRow row) {
+
+        /** The deduplication key: exactly the columns the unique index covers. */
+        List<Object> key() {
+            return List.of(row.sensorId(), row.metric(), row.recordedAt());
+        }
+    }
+
+    /**
+     * Drops rows that disagree with another row in the same request about the same reading.
+     *
+     * <p>DEC-029 closed this within a single bundle; this closes it across bundles, which is the
+     * same failure one layer out (F-25). Two bundles naming one sensor, metric and instant with
+     * different values both reached the upsert, the second was absorbed by
+     * {@code ON CONFLICT DO NOTHING}, and a real reading was destroyed and reported as an
+     * idempotent replay.
+     *
+     * <p><b>Identical values are left alone.</b> That distinction is the point: a client resending
+     * a reading it already sent is behaving correctly and must stay a duplicate — the batch cap
+     * exists precisely so an interrupted backfill can be resumed by resending. Only a
+     * disagreement is a contradiction, because only a disagreement means one of the two values is
+     * about to be lost.
+     *
+     * <p>Why reject rather than pick: there is no basis for choosing. Last-write-wins would make
+     * the stored value depend on the order bundles happen to appear in a JSON array, and
+     * first-write-wins would do the same while looking deliberate.
+     */
+    private List<ReadingRow> withoutContradictions(List<PendingRow> pending,
+                                                   List<RejectedReading> rejected) {
+
+        Map<List<Object>, List<PendingRow>> byKey = pending.stream()
+                .collect(Collectors.groupingBy(PendingRow::key, LinkedHashMap::new,
+                        Collectors.toList()));
+
+        Set<List<Object>> contradictory = new LinkedHashSet<>();
+        for (Map.Entry<List<Object>, List<PendingRow>> group : byKey.entrySet()) {
+            if (group.getValue().size() < 2) {
+                continue;
+            }
+            double first = group.getValue().getFirst().row().value();
+            // Primitive comparison, so -0.0 and 0.0 count as the same measurement rather than a
+            // contradiction, which is what they physically are.
+            boolean allAgree = group.getValue().stream()
+                    .allMatch(candidate -> candidate.row().value() == first);
+            if (!allAgree) {
+                contradictory.add(group.getKey());
+            }
+        }
+
+        if (contradictory.isEmpty()) {
+            return pending.stream().map(PendingRow::row).toList();
+        }
+
+        List<ReadingRow> kept = new ArrayList<>(pending.size());
+        for (PendingRow candidate : pending) {
+            if (contradictory.contains(candidate.key())) {
+                rejected.add(new RejectedReading(candidate.index(), candidate.sensorId(),
+                        candidate.metricName(), RejectionReason.CONTRADICTORY_VALUE,
+                        ("this request submits %s for %s at %s more than once with different "
+                                + "values; all of them are rejected because choosing between them "
+                                + "would make the stored reading depend on their order in the "
+                                + "request")
+                                .formatted(candidate.row().metric(), candidate.sensorId(),
+                                        candidate.row().recordedAt())));
+                continue;
+            }
+            kept.add(candidate.row());
+        }
+        return kept;
     }
 
     private void record(UpsertOutcome outcome, List<RejectedReading> rejected) {

@@ -43,5 +43,17 @@ public enum RejectionReason {
     DUPLICATE_METRIC,
 
     /** A bundle carried more metric keys than a weather station could plausibly report. */
-    TOO_MANY_METRICS
+    TOO_MANY_METRICS,
+
+    /**
+     * One request submitted the same sensor, metric and instant more than once with different
+     * values.
+     *
+     * <p>Distinct from {@link #DUPLICATE_METRIC}, which is a single bundle naming a metric twice.
+     * This is two bundles disagreeing, and it was the same silent loss one layer out: both rows
+     * reached the upsert and the second was absorbed by {@code ON CONFLICT DO NOTHING} (F-25).
+     * Identical values across bundles remain an ordinary duplicate — resending a reading is how a
+     * backfill is resumed.
+     */
+    CONTRADICTORY_VALUE
 }
