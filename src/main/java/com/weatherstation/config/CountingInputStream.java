@@ -7,17 +7,14 @@ import java.io.IOException;
 import java.io.InputStream;
 
 /**
- * Counts the bytes read through it and fails the moment the total passes a limit.
+ * Counts bytes read through it and fails the moment the total passes a limit.
  *
- * <p>The point is <em>where</em> it fails: on the read that crosses the limit, not after the
- * body has been buffered. A 5 GB body costs one buffer-sized read beyond the limit, so the heap
- * never sees it. That is the difference between a byte cap and a byte check.
+ * <p>It fails on the read that crosses the limit, not after the body is buffered: a 5 GB body
+ * costs one buffer beyond the limit and the heap never sees it.
  *
- * <p>{@code mark}/{@code reset} are refused outright. {@link FilterInputStream} forwards both to
- * the delegate, and a {@code reset} would rewind the delegate while this counter kept its total,
- * making the count describe bytes that were replayed rather than bytes that were delivered.
- * Refusing is honest; silently miscounting is not. Nothing in the request path marks a servlet
- * input stream, so this costs nothing.
+ * <p>{@code mark}/{@code reset} are refused. {@link FilterInputStream} forwards both, so a reset
+ * would rewind the delegate while the counter kept its total — miscounting silently. Nothing in
+ * the request path marks a servlet input stream.
  */
 final class CountingInputStream extends FilterInputStream {
 
@@ -71,7 +68,7 @@ final class CountingInputStream extends FilterInputStream {
         throw new IOException("mark/reset is not supported on a size-limited request body");
     }
 
-    /** Bytes delivered so far. Exposed for tests, which assert the stream stops early. */
+    /** Bytes delivered. Exposed so a test can assert the stream stops early. */
     long count() {
         return count;
     }

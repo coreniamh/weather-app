@@ -5,16 +5,12 @@ import java.util.List;
 /**
  * The outcome of an ingestion request.
  *
- * <p>{@code duplicatesIgnored} is reported separately from {@code accepted} rather than folded
- * into it or treated as an error. A sensor replaying a cached payload is behaving correctly, and
- * the client needs to tell "you already had this" from "I stored this" — particularly when
- * resuming an interrupted backfill.
+ * <p>{@code duplicatesIgnored} is separate from {@code accepted}, not folded in or treated as an
+ * error: a client resuming a backfill needs to tell "you already had this" from "I stored this".
  *
- * <p><b>{@code rejectedCount} is authoritative; {@code rejected} may be shorter.</b> The list is
- * truncated past a configured limit, because a broken feed can produce thousands of identical
- * rejections and echoing them all turns a small request into a large response (F-18). The count
- * is always the true total, so {@code rejectedCount > rejected.size()} tells a client the
- * examples were truncated — and the full detail is in the log either way.
+ * <p>{@code rejectedCount} is authoritative; {@code rejected} may be shorter. A broken feed can
+ * produce thousands of identical rejections, and echoing them all turns a small request into a
+ * large response. The full detail is in the log either way.
  */
 public record IngestResponse(
         int accepted,

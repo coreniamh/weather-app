@@ -27,12 +27,9 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * Every failure leaves as RFC 7807 {@code application/problem+json}.
- *
- * <p>The governing rule: <b>a response never contains a stack trace, SQL, or an internal type
- * name.</b> Those tell an attacker the stack, the schema and the library versions, and tell a
- * legitimate client nothing it can act on. Messages here are written for the caller; the detail
- * needed for diagnosis goes to the log, tied to the response by a correlation id.
+ * Maps every failure to RFC 7807 {@code application/problem+json}. No response carries a stack
+ * trace, SQL or an internal type name: those tell an attacker the stack and schema and tell a
+ * client nothing it can act on. Detail goes to the log, tied to the response by a correlation id.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
@@ -63,9 +60,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
             HttpMessageNotReadableException ex, HttpHeaders headers,
             HttpStatusCode status, WebRequest request) {
 
-        // The byte cap fires inside the parser, so the converter has already rewrapped it as a
-        // "malformed body". Recognising it here is what keeps an oversized body a 413 instead of
-        // a 400 that blames the client's JSON for being unreadable when it was never read.
+        // The cap fires inside the parser, so the converter has rewrapped it as a malformed
+        // body. Without this an oversized body is a 400 blaming JSON that was never read.
         RequestBodyTooLargeException tooLarge = unwrapTooLarge(ex);
         if (tooLarge != null) {
             return ResponseEntity.status(HttpStatus.PAYLOAD_TOO_LARGE)
@@ -78,10 +74,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.badRequest().body(problem);
     }
 
-    /**
-     * Translates a parser failure into something the caller can act on, without echoing the
-     * parser's own wording — which carries Java type names and internal paths.
-     */
+    /** Parser failures, reworded: Jackson's own text carries type names and internal paths. */
     private String describe(HttpMessageNotReadableException ex) {
         Throwable cause = ex.getMostSpecificCause();
 
@@ -116,11 +109,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return path.isBlank() ? "(root)" : path;
     }
 
-    /**
-     * Walks the cause chain for the byte cap. {@code getMostSpecificCause} is not enough: when
-     * Jackson is mid-array the stream failure can sit under a parse exception of its own, so the
-     * most specific cause is Jackson's, not ours.
-     */
+    /** {@code getMostSpecificCause} is not enough: mid-array, Jackson's own exception is innermost. */
     private RequestBodyTooLargeException unwrapTooLarge(Throwable ex) {
         for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
             if (cause instanceof RequestBodyTooLargeException tooLarge) {
@@ -146,10 +135,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     /**
-     * The byte cap when it arrives unwrapped. Whether it is rewrapped depends on where in the
-     * body the limit was crossed — Spring's converter rewraps a parse-time failure but lets a
-     * bare {@code IOException} through from its empty-body probe — so both arrival routes are
-     * handled rather than assuming which one fires.
+     * The cap when it arrives unwrapped. Spring rewraps a parse-time failure but passes a bare
+     * {@code IOException} from its empty-body probe, so both routes are handled.
      */
     @ExceptionHandler(RequestBodyTooLargeException.class)
     public ResponseEntity<ProblemDetail> handleBodyTooLarge(RequestBodyTooLargeException ex) {
@@ -157,15 +144,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     /**
-     * A query parameter that could not be converted to its target type.
-     *
-     * <p>Overridden because the default — "Failed to convert 'from' with value: 'not-a-date'" —
-     * says what failed but not what would work, which leaves the caller to guess the format. For
-     * an instant it also matters that the offset is required: the same rule as ingestion, for the
-     * same reason, since guessing a zone shifts a whole query window.
-     *
-     * <p>The offending value is named but not echoed. It is attacker-controlled and can be as
-     * long as the URL allows, and repeating it adds nothing the caller does not already have.
+     * A query parameter of the wrong type. Overridden because the default says what failed but
+     * not what would work. The value is named, not echoed: it is caller-controlled.
      */
     @Override
     protected ResponseEntity<Object> handleTypeMismatch(
@@ -187,12 +167,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.badRequest().body(problem);
     }
 
-    /**
-     * A query the service will not answer. The {@code detail} carries the reason in full, because
-     * the alternative — a bare "bad request" — leaves the caller guessing between a span that is
-     * too long, a range outside retention and a reversed pair of dates, which need three
-     * different fixes.
-     */
+    /** A query we will not answer. The detail is specific: too long, outside retention and
+     *  reversed dates need three different fixes, and a bare "bad request" distinguishes none. */
     @ExceptionHandler(InvalidQueryException.class)
     public ProblemDetail handleInvalidQuery(InvalidQueryException ex) {
         ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.BAD_REQUEST);
@@ -201,10 +177,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problem;
     }
 
-    /**
-     * A query naming sensors that do not exist: 404, never an empty 200. See
-     * {@link UnknownSensorException} for why that distinction is the point.
-     */
+    /** Unknown sensors: 404, never an empty 200. See {@link UnknownSensorException}. */
     @ExceptionHandler(UnknownSensorException.class)
     public ProblemDetail handleUnknownSensor(UnknownSensorException ex) {
         ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.NOT_FOUND);
@@ -230,10 +203,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problem;
     }
 
-    /**
-     * The catch-all. Anything reaching here is a bug, so the caller is told only that it
-     * happened and given an id to quote; the cause goes to the log under the same id.
-     */
+    /** Catch-all: anything here is a bug. The caller gets an id to quote, the log gets the cause. */
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception ex) {
         String correlationId = UUID.randomUUID().toString();

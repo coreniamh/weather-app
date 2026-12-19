@@ -12,36 +12,21 @@ import java.util.Collection;
 import java.util.List;
 
 /**
- * The aggregate read path: one grouped SQL statement, always.
+ * The aggregate read path: one grouped statement, always. Native SQL, because JPA would load
+ * every row into the JVM to aggregate it there -- at 346,000 rows a day, the difference between
+ * a query and an outage.
  *
- * <p><b>Why native SQL.</b> The work is "group five metrics across up to 500 sensors and return
- * four numbers" — JPA would either load every row into the JVM to aggregate in Java, or need a
- * JPQL aggregate that cannot express the optional filters without string building anyway. At
- * 346,000 rows a day, loading rows to average them in Java is not a style preference, it is the
- * difference between a query and an outage.
- *
- * <p><b>Why it is still injection-safe.</b> The SQL is one compile-time constant with a single
- * {@code %s}, filled from {@link Statistic#sqlFunction()} — a value derived from an enum constant
- * that was parsed before it got here, so the only four strings that can ever reach that slot are
- * {@code min}, {@code max}, {@code sum} and {@code avg}. Caller-supplied values — sensor ids,
- * metric names, both timestamps — are bound as parameters, never concatenated.
- *
- * <p><b>Why arrays rather than a built {@code IN} list.</b> An {@code IN (?, ?, ?)} clause has to
- * be assembled per request, which means the SQL text varies with user input — the exact shape a
- * reviewer has to check by hand every time it changes, and the exact shape PostgreSQL cannot
- * reuse a plan for. {@code = ANY(?)} binds the whole list as one parameter, so the statement is
- * fixed, one prepared plan serves every request, and an empty list is a non-case rather than the
- * syntax error {@code IN ()} would be.
+ * <p>The {@code %s} is filled from {@link Statistic#sqlFunction()}, an enum constant parsed
+ * upstream, so only {@code min}, {@code max}, {@code sum} and {@code avg} can reach it.
+ * Everything caller-supplied is bound, filter lists as arrays rather than an assembled
+ * {@code IN (?, ?, ?)}: the SQL text never varies with input, one plan serves every request, and
+ * an empty list is a non-case rather than the syntax error {@code IN ()} would be.
  */
 @Repository
 public class ReadingAggregateRepository {
 
-    /**
-     * {@code %s} takes the aggregate function; everything else is bound.
-     *
-     * <p>The two {@code cardinality(?) = 0 OR} guards make "no filter" mean "all", without the
-     * SQL changing shape. The range is half-open, matching {@link QueryRange}.
-     */
+    /** {@code %s} takes the aggregate function. The {@code cardinality} guards make "no filter"
+     *  mean "all" without the SQL changing shape. Range is half-open, matching {@link QueryRange}. */
     private static final String AGGREGATE_SQL = """
             SELECT s.external_id                 AS sensor_id,
                    r.metric                      AS metric,
@@ -89,12 +74,9 @@ public class ReadingAggregateRepository {
     }
 
     /**
-     * Rounds computed statistics and leaves selected ones alone (see
-     * {@link Statistic#selectsAnActualReading()}).
-     *
-     * <p>Rounding happens in {@code numeric}, not in Java. Casting the double result to
-     * {@code numeric} rounds in base 10, which is the base the two decimal places are expressed
-     * in; rounding a binary double in Java rounds twice and can still print 8.41 for a true 8.415.
+     * Rounds computed statistics, leaves selected ones alone (see
+     * {@link Statistic#selectsAnActualReading()}). In {@code numeric}, which rounds in base 10 —
+     * rounding a binary double in Java rounds twice and can print 8.41 for a true 8.415.
      */
     private String valueExpression(Statistic statistic) {
         String aggregate = "%s(r.value)".formatted(statistic.sqlFunction());

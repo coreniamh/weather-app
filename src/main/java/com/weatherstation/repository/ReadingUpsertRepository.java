@@ -12,20 +12,14 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * Idempotent, batched insertion of readings.
+ * Idempotent, batched insertion of readings. Not through JPA, for two reasons.
  *
- * <p>Ingestion does not go through JPA. Two reasons:
+ * <p>Correctness: a read-then-insert races, since two concurrent requests carrying the same
+ * reading both see "not present" and the unique index then fails one with an exception the caller
+ * should never see. {@code ON CONFLICT DO NOTHING} makes the decision atomic, in the index.
  *
- * <ol>
- *   <li><b>Correctness.</b> Deduplication must be decided by the database, not by the
- *       application. A read-then-insert would race: two concurrent requests carrying the same
- *       reading both see "not present" and both insert, and the unique index then fails one of
- *       them with an exception the caller never should have seen.
- *       {@code ON CONFLICT DO NOTHING} pushes that decision into the index, where it is atomic
- *       (DEC-004).</li>
- *   <li><b>Throughput.</b> A backfill arrives as hundreds of rows at once. One batched statement
- *       beats hundreds of entity persists and the flush they imply.</li>
- * </ol>
+ * <p>Throughput: a backfill arrives as hundreds of rows, and one batched statement beats hundreds
+ * of entity persists.
  */
 @Repository
 public class ReadingUpsertRepository {
@@ -45,10 +39,8 @@ public class ReadingUpsertRepository {
     }
 
     /**
-     * Inserts every row that is not already present.
-     *
-     * @return how many rows were stored and how many were already held. A duplicate is reported,
-     *         never thrown: a sensor replaying a cached payload is behaving correctly.
+     * @return rows stored and rows already held. A duplicate is reported, never thrown: a sensor
+     *         replaying a cached payload is behaving correctly.
      */
     public UpsertOutcome upsertAll(List<ReadingRow> rows) {
         if (rows == null || rows.isEmpty()) {
@@ -78,12 +70,11 @@ public class ReadingUpsertRepository {
     }
 
     /**
-     * A result of 1 means stored, 0 means the unique index already held it.
+     * 1 means stored, 0 means the index already held it.
      *
-     * <p>This counting depends on the driver reporting per-statement row counts. It would break
-     * silently under {@code reWriteBatchedInserts=true}, which collapses a batch into one
-     * multi-row INSERT and returns {@code SUCCESS_NO_INFO}. That option is deliberately not
-     * enabled, and this method fails loudly rather than quietly miscounting if it ever is.
+     * <p>Depends on the driver reporting per-statement counts, which
+     * {@code reWriteBatchedInserts=true} would silently break by collapsing the batch and
+     * returning {@code SUCCESS_NO_INFO}. Fails loudly rather than miscounting if it is ever set.
      */
     private UpsertOutcome tally(int[] results) {
         int inserted = 0;

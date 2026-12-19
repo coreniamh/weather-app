@@ -16,22 +16,13 @@ import java.time.Instant;
 import java.util.Objects;
 
 /**
- * One metric value from one sensor at one instant.
+ * One metric value from one sensor at one instant. Storage is narrow: a station reporting four
+ * metrics produces four rows, not one row with four nullable columns.
  *
- * <p>Storage is narrow — a station reporting four metrics produces four rows, not one row with
- * four columns (DEC-002). Queries select individual metrics and bundles are frequently partial,
- * both of which the narrow shape handles without nullable columns or per-metric SQL.
- *
- * <p><b>Nothing reads or writes through this entity.</b> Ingestion uses a batched
- * {@code INSERT ... ON CONFLICT DO NOTHING} so duplicates are absorbed by the database rather
- * than by a read-then-write race, and aggregates are native SQL because grouping five metrics
- * across 500 sensors is not work JPA should be asked to do.
- *
- * <p>Its one job is {@code ddl-auto=validate}: if a migration and this model drift apart, startup
- * fails instead of some later query. That is a small job, and stating it plainly is the point —
- * an earlier version of this comment claimed the entity "exists for reads", which stopped being
- * true the moment the query path became native SQL. Its companion {@code ReadingRepository} was
- * deleted for having no job at all (DEC-033).
+ * <p>Nothing reads or writes through this entity -- ingestion is a batched
+ * {@code INSERT ... ON CONFLICT DO NOTHING} and aggregates are native SQL. Its one job is
+ * {@code ddl-auto=validate}: if a migration and this model drift apart, startup fails rather
+ * than some later query.
  */
 @Entity
 @Table(name = "reading")
@@ -60,10 +51,9 @@ public class Reading {
     private Instant recordedAt;
 
     /**
-     * When we stored it. Separate from {@link #recordedAt} so that a backfill from a sensor that
-     * was offline is distinguishable from a late-arriving duplicate (DEC-007). Without the
-     * split, a station dumping six-hour-old data would look healthy simply because bytes
-     * arrived.
+     * When we stored it. Separate from {@link #recordedAt} so a backfill from a sensor that was
+     * offline is distinguishable from a late duplicate; without the split, a station dumping
+     * six-hour-old data would look healthy because bytes arrived.
      */
     @Column(name = "received_at", nullable = false, updatable = false)
     private Instant receivedAt;

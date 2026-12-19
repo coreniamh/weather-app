@@ -3,13 +3,10 @@ package com.weatherstation.web;
 import java.util.List;
 
 /**
- * A query named sensors that do not exist.
+ * A query named sensors that do not exist: a 404, not an empty 200.
  *
- * <p>A 404 rather than an empty 200, and this is the whole point. "No such sensor" and "that
- * sensor reported nothing in this window" are different facts with the same shape — an empty
- * result set — and a UI that cannot tell them apart will show a clean, confident "no data" chart
- * for a sensor ID that was simply mistyped. Distinguishing them in the protocol is the only
- * place the distinction can be made.
+ * <p>"No such sensor" and "that sensor reported nothing" are different facts with the same shape,
+ * and a UI that cannot tell them apart draws a confident empty chart for a mistyped id.
  */
 public class UnknownSensorException extends RuntimeException {
 

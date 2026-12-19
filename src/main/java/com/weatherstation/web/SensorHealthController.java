@@ -9,12 +9,9 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Fleet health.
- *
- * <p>Always 200, even when sensors are down. A sensor failing is this endpoint working — the
- * request succeeded and the answer is bad news. Returning a 503 would conflate "the fleet has a
- * problem" with "this service has a problem", and anything polling it would be unable to tell a
- * genuine outage from a flat battery in Galway.
+ * Fleet health. Always 200, even when sensors are down: a sensor failing is this endpoint
+ * working, and the answer is bad news. A 503 would conflate "the fleet has a problem" with "this
+ * service has a problem", leaving a poller unable to tell an outage from a flat battery.
  */
 @RestController
 public class SensorHealthController {

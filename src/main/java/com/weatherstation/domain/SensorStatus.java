@@ -6,9 +6,8 @@ import java.time.Instant;
 /**
  * How a sensor is doing, judged by when it last reported.
  *
- * <p>Thresholds are multiples of each sensor's own expected interval rather than fixed durations.
- * That is what lets one rule cover a station reporting every five minutes (DOWN after 15 minutes)
- * and one reporting daily (DOWN after 72 hours) without either special-casing or a second column.
+ * <p>Thresholds are multiples of each sensor's own interval, not fixed durations, so one rule
+ * covers a 5-minute station (DOWN after 15 minutes) and a daily one (DOWN after 72 hours).
  */
 public enum SensorStatus {
 
@@ -27,10 +26,8 @@ public enum SensorStatus {
     /**
      * Classifies a sensor from its last reading.
      *
-     * @param lastReadingAt the newest {@code recorded_at} for this sensor, or null if it has
-     *                      never reported — which is {@code DOWN}, since a sensor that has never
-     *                      sent anything is exactly the failure worth knowing about, and treating
-     *                      a null as OK would hide the worst case behind the quietest value
+     * @param lastReadingAt newest {@code recorded_at}, or null if it has never reported — which
+     *                      is {@code DOWN}, since treating null as OK hides the worst case
      */
     public static SensorStatus of(Instant lastReadingAt, int expectedIntervalSeconds, Instant now) {
         if (lastReadingAt == null) {

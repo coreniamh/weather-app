@@ -17,14 +17,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Answers "which sensors have stopped reporting?".
+ * Answers "which sensors have stopped reporting?", on demand.
  *
- * <p>Computed on demand, with no scheduled job. The original plan had a {@code @Scheduled} task
- * caching the result, and dropped it (DEC-035): the health of 500 sensors is one grouped query, so
- * a cache would exist to avoid work that costs nothing, while adding a background thread whose
- * classic failure — an exception killing the scheduler so every later run silently never happens —
- * is strictly worse than the problem it solves. Asking the question when somebody asks it cannot
- * silently stop working.
+ * <p>No scheduled job: the health of 500 sensors is one grouped query, so a cache would avoid
+ * work that costs nothing while adding a thread whose classic failure — an exception killing the
+ * scheduler so every later run silently never happens — is worse than the problem it solves.
  */
 @Service
 public class SensorHealthService {
@@ -44,8 +41,7 @@ public class SensorHealthService {
 
         Map<SensorStatus, Integer> summary = new EnumMap<>(SensorStatus.class);
         for (SensorStatus status : SensorStatus.values()) {
-            // Every status present even at zero, so a dashboard binding to summary.DOWN does not
-            // have to treat "no key" and "none down" as the same thing.
+            // Present even at zero, so a dashboard need not treat "no key" as "none down".
             summary.put(status, 0);
         }
 
@@ -72,7 +68,7 @@ public class SensorHealthService {
         return new SensorHealthResponse(now, summary, reported);
     }
 
-    /** Count of sensors in one status. Used by the gauges, which need a number, not a document. */
+    /** Count in one status, for the gauges, which need a number rather than a document. */
     @Transactional(readOnly = true)
     public int count(SensorStatus status) {
         Instant now = Instant.now(clock);

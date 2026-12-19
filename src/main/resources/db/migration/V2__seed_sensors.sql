@@ -1,10 +1,10 @@
 -- The fleet: 500 stations, 300 reporting every 5 minutes and 200 every 24 hours.
 --
--- Sensors are seeded rather than created on first reading (DEC-015). Ingestion rejects unknown
+-- Sensors are seeded rather than created on first reading. Ingestion rejects unknown
 -- identifiers, so the fleet is a known, bounded set and a typo'd sensor id is an error an
 -- operator sees rather than a new "sensor" quietly appearing.
 --
--- Commissioning sensor 501 currently requires a migration. That limitation is OI-08.
+-- Commissioning sensor 501 currently requires a migration; a registration endpoint is not done.
 
 INSERT INTO sensor (external_id, name, location, expected_interval_seconds, active)
 SELECT

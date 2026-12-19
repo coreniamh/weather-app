@@ -8,17 +8,14 @@ import io.micrometer.core.instrument.binder.MeterBinder;
 import org.springframework.stereotype.Component;
 
 /**
- * Publishes sensor health as gauges, evaluated when Prometheus scrapes.
+ * Sensor health as gauges, evaluated when Prometheus scrapes.
  *
- * <p>This is what replaces the scheduled job (DEC-035). A scrape is already a heartbeat arriving
- * every 15 to 60 seconds, so binding the gauge to a function means the fleet is re-checked on that
- * cadence with no thread, no cached state and no scheduler to die quietly. The alerting story is
- * unchanged — {@code weather_sensors_down > 0} is a Prometheus rule — and there is no longer a
- * background task between the database and the alert that could stop running without anyone
- * noticing.
+ * <p>This replaces the scheduled job. A scrape is already a heartbeat every 15 to 60 seconds, so
+ * binding each gauge to a function re-checks the fleet on that cadence with no thread and no
+ * cached state. {@code weather_sensors_down > 0} is still the alert rule, with nothing between
+ * the database and the alert that could stop running unnoticed.
  *
- * <p>The cost is one grouped query per scrape. At 500 sensors that is a single indexed aggregate,
- * which is less work than the scheduler's own query would have been at the same frequency.
+ * <p>Costs one grouped query per scrape — less than the scheduler's own query at that frequency.
  */
 @Component
 public class SensorHealthMetrics implements MeterBinder {

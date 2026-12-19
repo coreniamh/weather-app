@@ -3,20 +3,15 @@ package com.weatherstation.web;
 import java.io.IOException;
 
 /**
- * Thrown mid-read when a request body passes the configured byte limit.
+ * Thrown mid-read when a request body passes the byte limit.
  *
- * <p>An {@link IOException} rather than a {@code RuntimeException} by deliberate choice: it is
- * thrown from {@code InputStream.read}, where the stream contract already permits exactly this
- * type, and a servlet container is entitled to assume that a read either returns bytes or fails
- * with an {@code IOException}. The cost is that it does not reach the exception handler as
- * itself — Spring's message converter catches {@code IOException} and rewraps it as
- * {@code HttpMessageNotReadableException}, so the handler has to unwrap the cause to recognise
- * it. That is a smaller price than an unchecked exception escaping through Tomcat's read path.
+ * <p>An {@link IOException}, not a {@code RuntimeException}: it comes from
+ * {@code InputStream.read}, where the contract permits exactly this type. The cost is that
+ * Spring's converter rewraps it, so the handler unwraps the cause — a smaller price than an
+ * unchecked exception escaping through Tomcat's read path.
  *
- * <p>No byte count is carried, because none is known. The stream stops at the first read that
- * crosses the limit, so the body's true length was never observed. The {@code Content-Length}
- * fast path in {@code RequestSizeLimitFilter} <em>can</em> state the real size, and does;
- * reporting a fabricated number here would make the two paths look alike while one of them lied.
+ * <p>Carries no byte count, because none is known: the stream stops at the first read crossing
+ * the limit. The {@code Content-Length} path can state the real size and does.
  */
 public class RequestBodyTooLargeException extends IOException {
 

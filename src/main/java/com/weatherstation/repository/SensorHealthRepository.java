@@ -9,14 +9,11 @@ import java.util.List;
 /**
  * When each active sensor last reported, in one query.
  *
- * <p>A {@code LEFT JOIN}, not an inner one: a sensor that has never reported must still appear, and
- * an inner join would drop exactly the sensors most worth knowing about. The aggregate keys off
- * {@code recorded_at}, never {@code received_at} — a backfill landing today carrying readings from
- * last week says the sensor is talking again but does not mean it is up to date, and the two
- * timestamps exist precisely so this distinction is expressible.
+ * <p>A {@code LEFT JOIN}: an inner one would drop sensors that have never reported, which are the
+ * ones most worth knowing about. Keys off {@code recorded_at}, not {@code received_at} — a
+ * backfill landing today with last week's readings means the sensor is talking, not up to date.
  *
- * <p>Inactive sensors are excluded in SQL rather than filtered afterwards, so a decommissioned
- * station costs nothing and cannot alert.
+ * <p>Inactive sensors are excluded in SQL, so a decommissioned station cannot alert.
  */
 @Repository
 public class SensorHealthRepository {

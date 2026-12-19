@@ -12,16 +12,12 @@ import java.time.Instant;
 import java.util.List;
 
 /**
- * Read side of the API: aggregate statistics over a date range.
+ * Aggregate statistics over a date range. Every parameter is optional, so the brief's example is
+ * {@code ?sensorIds=SENSOR-001&metrics=TEMPERATURE,HUMIDITY&from=<7 days ago>}. Defaults resolve
+ * in the service, so they are testable without a servlet.
  *
- * <p>Every parameter is optional, which is what makes the brief's own example work as
- * {@code ?sensorIds=SENSOR-001&metrics=TEMPERATURE,HUMIDITY&from=<7 days ago>}. Defaults are
- * resolved in the service, not here, so they are testable without a servlet.
- *
- * <p>{@code Instant} binding is left to Spring's converter, which requires a real ISO-8601
- * instant with an offset. A timestamp without a zone is refused rather than assumed to be UTC —
- * the same rule as ingestion, for the same reason: guessing a zone silently shifts a window by up
- * to a day.
+ * <p>{@code Instant} binding requires an explicit offset. A timestamp with no zone is refused
+ * rather than assumed to be UTC: guessing shifts a window by up to a day.
  */
 @RestController
 public class ReadingQueryController {

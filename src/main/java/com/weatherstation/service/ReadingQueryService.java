@@ -25,11 +25,9 @@ import java.util.Set;
 /**
  * Answers aggregate queries, or refuses them with a reason.
  *
- * <p>The governing rule of this class: <b>an empty result set must mean exactly one thing.</b>
- * Every way a query could come back empty for a reason other than "no readings in that window" is
- * turned into an error instead — an unknown sensor is a 404, a range outside retention is a 400,
- * an unparseable metric or statistic is a 400. What is left, an empty {@code results} array, can
- * then only mean the sensors really did report nothing, and a UI can say so without lying.
+ * <p>An empty result set must mean exactly one thing. Every other way a query could come back
+ * empty is an error instead: unknown sensor 404, range outside retention 400, unparseable metric
+ * or statistic 400. What remains can only mean the sensors reported nothing.
  */
 @Service
 public class ReadingQueryService {
@@ -89,9 +87,8 @@ public class ReadingQueryService {
     }
 
     /**
-     * An omitted or blank {@code metrics} parameter means every metric. An explicit but
-     * unrecognised one is an error, not a silent omission: dropping it would answer a narrower
-     * question than the one asked, and label the answer as if it were the question.
+     * Omitted means every metric; an unrecognised one is an error. Dropping it would answer a
+     * narrower question than the one asked and label it as if it were the question.
      */
     private Set<MetricType> resolveMetrics(List<String> raw) {
         List<String> supplied = nonBlank(raw);
@@ -109,9 +106,8 @@ public class ReadingQueryService {
     }
 
     /**
-     * Checks requested sensors exist before querying. One lookup for the whole list, and the
-     * response names every unknown id rather than only the first — a client fixing a
-     * configuration file wants the full list, not one round trip per typo.
+     * Checks requested sensors exist, in one lookup. Names every unknown id, not just the first:
+     * a client fixing a config file wants the full list, not a round trip per typo.
      */
     private Set<String> resolveSensorIds(List<String> raw) {
         Set<String> supplied = new LinkedHashSet<>(nonBlank(raw));

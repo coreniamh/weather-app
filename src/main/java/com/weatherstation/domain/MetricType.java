@@ -4,17 +4,13 @@ import java.util.Locale;
 import java.util.Optional;
 
 /**
- * The metrics an all-in-one weather station can report.
+ * The metrics an all-in-one weather station can report, with the unit each is stored in.
  *
- * <p>Each constant carries its canonical unit and an accepted range. Values are stored in one
- * unit per metric and never mixed, so the unit is a property of the type rather than of a
- * reading. Ranges are deliberately wider than Irish climate records: their job is to reject
- * sensor faults (a stuck line reading -9999, a humidity of 500%), not to second-guess the
- * weather.
+ * <p>Ranges are wider than Irish climate records on purpose: they reject sensor faults — a stuck
+ * line reading -9999, a humidity of 500% — not unusual weather.
  *
- * <p>This enum is the single source of truth for what a valid metric is. The database carries a
- * matching CHECK constraint as defence in depth; the two are kept in step by
- * {@code MetricTypeSchemaTest}, which fails if a constant is added here without a migration.
+ * <p>Source of truth for what a valid metric is. The database carries a matching CHECK
+ * constraint, kept in step by {@code MetricTypeSchemaTest}.
  */
 public enum MetricType {
 
@@ -51,10 +47,8 @@ public enum MetricType {
     }
 
     /**
-     * Rejects NaN and both infinities as well as out-of-range values. The finiteness check is not
-     * decoration: PostgreSQL stores NaN happily and treats it as equal to itself, and a single
-     * NaN turns every AVG and SUM over the containing range into NaN. One bad reading would
-     * silently poison every aggregate that touches it.
+     * Rejects NaN and both infinities as well as out-of-range values. PostgreSQL stores NaN
+     * happily, and one NaN turns every AVG and SUM over its range into NaN.
      */
     public boolean accepts(double value) {
         return Double.isFinite(value) && value >= min && value <= max;

@@ -17,10 +17,9 @@ import java.nio.charset.UnsupportedCharsetException;
 /**
  * Hands out a request body that cannot exceed a byte limit, however it is read.
  *
- * <p>Both accessors are wrapped, not just {@link #getInputStream()}. Jackson reads the stream, so
- * wrapping only that would pass today's tests; a future handler taking a {@code @RequestBody
- * String}, or any third-party filter, reads {@link #getReader()} instead and would walk straight
- * past the limit. The guard has to hold for the body, not for one route to it.
+ * <p>Both accessors are wrapped. Jackson reads the stream, so wrapping only that would pass
+ * today's tests — but a handler taking a {@code @RequestBody String} reads {@link #getReader()}
+ * and would walk past the limit. The guard holds for the body, not for one route to it.
  */
 final class SizeLimitedRequestWrapper extends HttpServletRequestWrapper {
 
@@ -49,11 +48,7 @@ final class SizeLimitedRequestWrapper extends HttpServletRequestWrapper {
         return reader;
     }
 
-    /**
-     * The declared charset, falling back to UTF-8. A charset name arriving from the client is
-     * attacker-controlled, so an unparseable one must not become a 500 — it falls back, and the
-     * body is then rejected downstream for not being readable JSON.
-     */
+    /** Declared charset, or UTF-8. The name is client-supplied, so an invalid one must not 500. */
     private Charset charset() {
         String encoding = getCharacterEncoding();
         if (encoding == null || encoding.isBlank()) {
@@ -67,11 +62,9 @@ final class SizeLimitedRequestWrapper extends HttpServletRequestWrapper {
     }
 
     /**
-     * Adapts the counting stream back to the servlet contract.
-     *
-     * <p>{@code isFinished}, {@code isReady} and {@code setReadListener} delegate to the container's
-     * own stream rather than to the counter, because they describe the connection's state and the
-     * counter knows nothing about it.
+     * Adapts the counting stream back to the servlet contract. {@code isFinished},
+     * {@code isReady} and {@code setReadListener} describe the connection, so they delegate to
+     * the container's stream rather than the counter.
      */
     private static final class CountingServletInputStream extends ServletInputStream {
 

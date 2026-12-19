@@ -1,7 +1,7 @@
 -- Baseline schema for the weather sensor service.
 --
 -- Readings are stored narrow: one row per sensor/metric/instant rather than one row per
--- reported bundle with a nullable column per metric (DEC-002). Stations send partial bundles
+-- reported bundle with a nullable column per metric. Stations send partial bundles
 -- and queries select individual metrics, both of which the narrow shape handles without sparse
 -- columns or per-metric SQL.
 
@@ -22,7 +22,7 @@ CREATE TABLE sensor (
 
 COMMENT ON COLUMN sensor.expected_interval_seconds IS
     'How often this sensor should report. Staleness is judged as a multiple of this, so one '
-    'rule covers both the 5-minute and the 24-hour fleet (DEC-009).';
+    'rule covers both the 5-minute and the 24-hour fleet.';
 
 CREATE TABLE reading (
     id          BIGSERIAL        PRIMARY KEY,
@@ -56,12 +56,12 @@ COMMENT ON COLUMN reading.recorded_at IS
     'sensor health.';
 COMMENT ON COLUMN reading.received_at IS
     'When this service stored the value. Separate from recorded_at so a backfill is '
-    'distinguishable from a late duplicate (DEC-007).';
+    'distinguishable from a late duplicate.';
 
 -- Deduplication and the per-sensor query path, in one index.
 --
 -- UNIQUE gives idempotent ingestion through ON CONFLICT DO NOTHING, which absorbs a sensor
--- replaying cached readings without a read-then-write race (DEC-004). metric is part of the key
+-- replaying cached readings without a read-then-write race. metric is part of the key
 -- because one bundle legitimately yields several rows sharing a sensor and an instant.
 --
 -- INCLUDE (value) carries the aggregated column in the index leaf, so a per-sensor MIN/MAX/

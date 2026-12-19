@@ -13,7 +13,7 @@ import java.util.Objects;
 
 /**
  * A weather station. Sensors are pre-registered and never created implicitly by an incoming
- * reading (DEC-015): an auto-created sensor would have no expected reporting interval, so it
+ * reading: an auto-created sensor would have no expected reporting interval, so it
  * could never be detected as missing, which defeats the health monitoring entirely.
  */
 @Entity

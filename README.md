@@ -3,16 +3,16 @@
 A REST API that ingests weather metrics from a fleet of sensors and answers aggregate queries
 over them.
 
-> **Status: M3 complete (ingestion and query APIs).** Readings can be submitted singly or in
-> batches, with validation, idempotency and RFC 7807 errors, and queried for MIN/MAX/SUM/AVG over
-> a date range. Observability and sensor health arrive in M4. See
-> [documents/02-implementation-plan.md](documents/02-implementation-plan.md) for the milestone
-> plan and [What is not done yet](#what-is-not-done-yet) below.
+> **Status: complete for the scope below.** Readings can be submitted singly or in batches, with
+> validation, idempotency and RFC 7807 errors; queried for MIN/MAX/SUM/AVG over a date range; and
+> the fleet reports its own health as OK/LATE/DOWN, with Prometheus gauges. See
+> [documents/DESIGN.md](documents/DESIGN.md) for the reasoning and
+> [What is not done yet](#what-is-not-done-yet) below.
 
 ## Requirements
 
 - JDK 21 or newer (built and tested on 22; compiled with `--release 21`)
-- Docker — required both to run the database and to run the tests ([why](documents/03-decision-log.md) — DEC-011)
+- Docker — required both to run the database and to run the tests (the tests use real PostgreSQL, not H2)
 
 Maven is not required; the project ships a wrapper (`./mvnw`).
 
@@ -137,13 +137,13 @@ held, **207** partly stored, **400** nothing was usable, **413** batch or body t
 
 The ingestion body has the same shape at every status, which is why it is the one error in the
 service that is **not** `application/problem+json` — it is a per-item report, not a single problem
-with the request (DEC-030). `rejectedCount` is authoritative; `rejected` is truncated past 100
+with the request. `rejectedCount` is authoritative; `rejected` is truncated past 100
 examples.
 
 A bundle must name each metric once, whatever the casing. `{"TEMPERATURE":8.4,
 "temperature":22.1}` is refused rather than merged: two contradictory readings for one instant
 give no basis for choosing, and an earlier version silently kept one and reported the other as a
-duplicate (DEC-029).
+duplicate.
 
 A request body over 4 MiB is refused whether or not it declares its length: a chunked upload is
 counted as it arrives and cut off mid-stream, so a 50 MiB dump is rejected after about a quarter
@@ -155,37 +155,37 @@ because the timestamp is the deduplication key.
 
 ## Design
 
-Full reasoning lives in [documents/](documents/). The decisions most worth knowing up front:
+Full reasoning lives in [documents/DESIGN.md](documents/DESIGN.md). The decisions most worth
+knowing up front:
 
 - **Readings are stored one row per sensor/metric/timestamp**, not one row per payload bundle.
   Sensors send partial bundles and queries select individual metrics, so the narrow model keeps
-  both clean — at roughly 4x the row count, which the volume comfortably absorbs. (DEC-002)
+  both clean — at roughly 4x the row count, which the volume comfortably absorbs.
 - **Deduplication keys on `(sensor_id, metric, recorded_at)`.** Ingestion is idempotent via
   `ON CONFLICT DO NOTHING`, so a sensor replaying a cached payload is a no-op rather than an
   error — which is what the offline-backfill case actually needs. Proven by a test in which ten
   threads race to insert the same reading and exactly one row results, with no exception
-  reaching any caller. (DEC-004)
+  reaching any caller.
 - **The dedup constraint and the aggregate covering index are the same index.** A unique index
   with `INCLUDE (value)` enforces idempotency and serves per-sensor aggregates as index-only
-  scans, rather than maintaining two B-trees over the same columns. (DEC-016)
+  scans, rather than maintaining two B-trees over the same columns.
 - **NaN is refused at the column, not just in code.** One stored `NaN` would make every `SUM`
   and `AVG` over any range containing it return `NaN` — silent, retroactive corruption that
-  nothing would report. (DEC-017)
+  nothing would report.
 - **Ingestion validates the whole request before writing any of it.** Nothing invalid reaches
   SQL, so there is nothing to roll back and the survivors go in as one batched statement.
-  (DEC-018)
 - **A repeated JSON key is an error.** `{"TEMPERATURE":8.4,"TEMPERATURE":22.1}` has no correct
-  reading, and silently keeping the last would discard a real measurement. (DEC-019)
+  reading, and silently keeping the last would discard a real measurement.
 - **Errors are RFC 7807 and never leak internals.** No stack trace, SQL or type name reaches a
   caller; a 500 carries a correlation id that ties it to the log. Asserted by a test that fires
-  nine hostile payloads and greps every response. (DEC-021)
+  nine hostile payloads and greps every response.
 - **Two timestamps per reading.** `recorded_at` is the sensor's measurement time;
   `received_at` is ours. Without the split, a legitimate backfill is indistinguishable from a
-  late duplicate, and a sensor dumping six-hour-old data would look healthy. (DEC-007)
+  late duplicate, and a sensor dumping six-hour-old data would look healthy.
 - **Plain PostgreSQL, not a time-series database.** ~1 write/sec and a bounded working set do
-  not justify the extra dependency. The condition that would change this is written down. (DEC-003)
+  not justify the extra dependency. The condition that would change this is written down.
 - **35-day retention, derived from the 31-day maximum query span** and enforced at both the
-  query and ingest boundaries, so storage policy and API contract cannot drift apart. (DEC-012)
+  query and ingest boundaries, so storage policy and API contract cannot drift apart.
 
 ## Querying
 
@@ -239,19 +239,53 @@ A few behaviours are worth knowing before calling it:
 The span must be between 1 and 31 days — a 12-hour or 60-day range is a `400` naming the actual
 span.
 
+## Fleet health
+
+The brief's "a sensor is down and we have not received the expected data" case. Each sensor
+carries its own expected reporting interval — 5 minutes for 300 of them, 24 hours for the other
+200 — so health is judged per sensor rather than against one fleet-wide timeout:
+
+```bash
+curl localhost:8080/api/v1/sensors/health
+```
+
+```json
+{
+  "checkedAt": "2026-12-19T10:58:55Z",
+  "summary": { "OK": 1, "LATE": 1, "DOWN": 498 },
+  "sensors": [
+    { "sensorId": "SENSOR-002", "name": "Weather Station 2", "location": "Galway",
+      "status": "LATE", "lastReadingAt": "2026-12-19T10:50:00Z",
+      "expectedIntervalSeconds": 300, "secondsSinceLastReading": 535 },
+    { "sensorId": "SENSOR-003", "name": "Weather Station 3", "location": "Limerick",
+      "status": "DOWN", "expectedIntervalSeconds": 300 }
+  ]
+}
+```
+
+- **Late is 1.5x the interval, down is 3x.** One missed report is a dropped packet; three is an
+  outage. A sensor that has never reported is DOWN, not OK.
+- **It is always `200`, even when the whole fleet is down.** A sensor failing is this endpoint
+  working. A `503` would conflate "the fleet has a problem" with "this service has a problem",
+  leaving a poller unable to tell an outage from a flat battery in Galway.
+- **Only LATE and DOWN sensors are listed**, since 497 healthy rows would bury the three that
+  need attention; the summary carries the totals. `?includeOk=true` returns everything, for a UI
+  drawing the full fleet.
+- **The same three counts are Prometheus gauges** — `weather_sensors_ok`, `weather_sensors_late`,
+  `weather_sensors_down` on port 9090 — so the alert rule is `weather_sensors_down > 0` and no
+  scheduler of ours has to exist. Alerting is Prometheus's job, and a gauge read on scrape cannot
+  drift from what the endpoint reports.
+
 ## What is not done yet
 
-The brief asks that incomplete parts be named. Beyond the milestones still to come, these are
-deliberate scope decisions, each recorded with the design we would have used in
-[documents/04-open-issues.md](documents/04-open-issues.md):
+The brief asks that incomplete parts be named. These are deliberate scope decisions, each with
+the design we would have used noted in
+[documents/DESIGN.md](documents/DESIGN.md):
 
-| | |
-|---|---|
-| Unbounded batch dumps (streaming / chunked ingest) | OI-01 |
-| Admin correction or deletion of corrupted readings | OI-02 |
-| Authentication and per-sensor credentials | OI-03 |
-| Rate limiting | OI-04 |
-| The retention cleanup job (the guards *are* built) | OI-05 |
-| Pre-computed rollups | OI-06 |
-| Table partitioning | OI-07 |
-| Runtime sensor registration | OI-08 |
+- Unbounded batch dumps (streaming or chunked ingest)
+- Admin correction or deletion of corrupted readings
+- Authentication and per-sensor credentials
+- Rate limiting
+- The retention cleanup job (the guards *are* built)
+- Pre-computed rollups and table partitioning
+- Runtime sensor registration

@@ -8,47 +8,30 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 
 /**
- * A validated, half-open query window {@code [from, to)}.
+ * A validated, half-open query window {@code [from, to)}. A pure value type with no Spring and no
+ * database, so defaults, partial bounds, the span and the retention horizon can each be probed a
+ * second either side as arithmetic.
  *
- * <p>Deliberately a pure value type with no Spring and no database, because every subtle rule in
- * this milestone lives here: the defaults, the partial bounds, the 1-to-31-day span, and the
- * retention horizon. Those are worth testing as arithmetic rather than through HTTP, so the
- * edges can be probed a second either side without standing up a context.
- *
- * <p><b>Half-open by design.</b> A reading exactly at {@code to} belongs to the next window, not
- * this one. A UI paging a month day by day issues windows that meet at midnight; with a closed
- * upper bound, a reading at exactly midnight would be counted in both days, so a column chart of
- * daily rainfall would overstate every boundary reading. Half-open makes adjacent windows a
- * partition.
+ * <p>Half-open so adjacent windows partition time: with a closed upper bound, a UI paging a month
+ * day by day counts a midnight reading twice.
  */
 public record QueryRange(Instant from, Instant to) {
 
     /**
-     * Resolves what the caller asked for into a window the service will answer, or explains why
-     * it will not.
-     *
-     * <p>Order matters and is deliberate. The shape of the request is checked before its
-     * feasibility: a 60-day window starting a year ago is first told that 60 days is too long,
-     * because that is a fault in the request itself, whereas the retention horizon is a fact
-     * about what the service holds. Telling a caller to shorten a span they must also move is
-     * less useful than telling them one thing at a time, and the span is the one they control
-     * without re-reading the docs.
+     * Resolves the requested window, or explains why it will not be answered. Shape is checked
+     * before feasibility, so a 60-day window from a year ago hears about its length first: that
+     * is a fault in the request, where the horizon is a fact about what we hold.
      */
     public static QueryRange resolve(Instant requestedFrom,
                                      Instant requestedTo,
                                      Instant clockReading,
                                      WeatherProperties properties) {
 
-        // Truncated to the second before anything is derived from it. A clock reads to
-        // nanoseconds, and echoing that back gave every default query a window like
-        // 2026-12-17T19:57:55.365914052Z -- noise in a chart label, and enough to make two
-        // requests a millisecond apart disagree about which window they answered, so no response
-        // could ever be cached or compared. The cost is that the newest fraction of a second is
-        // excluded, which is below the resolution of any sensor here.
+        // Truncated before anything derives from it: echoing nanoseconds gave every default
+        // query a unique window, so no two could be compared or cached.
         Instant now = clockReading.truncatedTo(ChronoUnit.SECONDS);
 
-        // A2/A3: the latest data means a trailing 24 hours, and a half-supplied range is
-        // completed rather than refused -- `from` only runs to now, `to` only runs back a day.
+        // "Latest data" is a trailing 24 hours; a half-supplied range is completed, not refused.
         Instant to = requestedTo != null ? requestedTo : now;
         Instant from = requestedFrom != null ? requestedFrom
                 : to.minus(properties.minQuerySpan());
@@ -92,7 +75,7 @@ public record QueryRange(Instant from, Instant to) {
         return new QueryRange(from, to);
     }
 
-    /** Human-readable span, since {@code Duration.toString} renders a day as {@code PT24H}. */
+    /** {@code Duration.toString} renders a day as {@code PT24H}, which no caller wants to read. */
     private static String describe(Duration span) {
         long hours = span.toHours();
         if (hours < 48) {
