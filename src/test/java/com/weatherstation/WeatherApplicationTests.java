@@ -32,7 +32,7 @@ class WeatherApplicationTests extends AbstractIntegrationTest {
     void flywayApplied() {
         Integer applied = jdbcTemplate.queryForObject(
                 "SELECT count(*) FROM flyway_schema_history WHERE success = true", Integer.class);
-        assertThat(applied).as("V1 baseline and V2 seed").isEqualTo(2);
+        assertThat(applied).as("V1 baseline, V2 seed, V3 health index").isEqualTo(3);
     }
 
     @Test
@@ -41,7 +41,7 @@ class WeatherApplicationTests extends AbstractIntegrationTest {
         assertThat(properties.query().maxSpanDays()).isEqualTo(31);
         assertThat(properties.retention().bufferDays()).isEqualTo(4);
         assertThat(properties.retentionDays())
-                .as("DEC-012: retention = max query span + buffer")
+                .as("retention = max query span + buffer")
                 .isEqualTo(35);
     }
 }

@@ -6,6 +6,8 @@ import com.weatherstation.web.InvalidQueryException;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * A validated, half-open query window {@code [from, to)}. A pure value type with no Spring and no
@@ -27,14 +29,17 @@ public record QueryRange(Instant from, Instant to) {
                                      Instant clockReading,
                                      WeatherProperties properties) {
 
-        // Truncated before anything derives from it: echoing nanoseconds gave every default
-        // query a unique window, so no two could be compared or cached.
+        // Every bound is truncated to the second, supplied ones included. Echoing nanoseconds
+        // gave every default query a unique window, so no two could be compared or cached -- and
+        // a supplied bound carrying millis made the commonest query of all, a client's own
+        // "now minus 24 hours", land a fraction under the minimum span and be refused.
         Instant now = clockReading.truncatedTo(ChronoUnit.SECONDS);
+        Instant toBound = truncate(requestedTo);
+        Instant fromBound = truncate(requestedFrom);
 
         // "Latest data" is a trailing 24 hours; a half-supplied range is completed, not refused.
-        Instant to = requestedTo != null ? requestedTo : now;
-        Instant from = requestedFrom != null ? requestedFrom
-                : to.minus(properties.minQuerySpan());
+        Instant to = toBound != null ? toBound : now;
+        Instant from = fromBound != null ? fromBound : to.minus(properties.minQuerySpan());
 
         if (from.isAfter(to)) {
             throw new InvalidQueryException("Invalid date range",
@@ -75,12 +80,33 @@ public record QueryRange(Instant from, Instant to) {
         return new QueryRange(from, to);
     }
 
-    /** {@code Duration.toString} renders a day as {@code PT24H}, which no caller wants to read. */
+    private static Instant truncate(Instant bound) {
+        return bound == null ? null : bound.truncatedTo(ChronoUnit.SECONDS);
+    }
+
+    /**
+     * {@code Duration.toString} renders a day as {@code PT24H}, which no caller wants to read.
+     *
+     * <p>Zero components are dropped and non-zero ones are never hidden: rounding 31 days and one
+     * second down to "31 day(s) 0 hour(s)" produced a message that stated the span equalled the
+     * maximum and then refused it.
+     */
     private static String describe(Duration span) {
-        long hours = span.toHours();
-        if (hours < 48) {
-            return span.toMinutes() + " minute(s)";
+        List<String> parts = new ArrayList<>(4);
+        if (span.toHours() < 48) {
+            append(parts, span.toMinutes(), "minute");
+        } else {
+            append(parts, span.toDays(), "day");
+            append(parts, span.toHoursPart(), "hour");
+            append(parts, span.toMinutesPart(), "minute");
         }
-        return "%d day(s) %d hour(s)".formatted(span.toDays(), hours % 24);
+        append(parts, span.toSecondsPart(), "second");
+        return parts.isEmpty() ? "0 second(s)" : String.join(" ", parts);
+    }
+
+    private static void append(List<String> parts, long amount, String unit) {
+        if (amount != 0) {
+            parts.add(amount + " " + unit + "(s)");
+        }
     }
 }

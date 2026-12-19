@@ -188,6 +188,32 @@ class SensorHealthTest extends AbstractIntegrationTest {
     }
 
     @Test
+    @DisplayName("the whole fleet's health is one statement, not one per sensor")
+    void healthIsOneStatement() throws Exception {
+        StatementCountingConfig.reset();
+        mockMvc.perform(get(URL)).andExpect(status().isOk());
+
+        assertThat(StatementCountingConfig.count())
+                .as("500 sensors answered by a single lateral query")
+                .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("BREAK: a scrape costs one statement per gauge, as the javadoc now claims")
+    void eachGaugeCostsOneStatement() {
+        StatementCountingConfig.reset();
+
+        meterRegistry.get("weather.sensors.down").gauge().value();
+        meterRegistry.get("weather.sensors.late").gauge().value();
+        meterRegistry.get("weather.sensors.ok").gauge().value();
+
+        // Micrometer evaluates each gauge's function independently, so three gauges are three
+        // queries. The comment on SensorHealthMetrics once claimed one per scrape; this pins the
+        // real number so the claim cannot drift from the code again.
+        assertThat(StatementCountingConfig.count()).isEqualTo(3);
+    }
+
+    @Test
     @DisplayName("health is 200 even when the fleet is broken: bad news is not a failed request")
     void alwaysTwoHundred() throws Exception {
         jdbcTemplate.update("DELETE FROM reading");

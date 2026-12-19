@@ -37,7 +37,7 @@ class FlywayChecksumTamperTest {
                     .locations("classpath:db/migration")
                     .load();
 
-            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(2);
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(3);
             flyway.validate();   // clean baseline: must not throw
 
             // Simulate someone editing V1 after it had already been applied.

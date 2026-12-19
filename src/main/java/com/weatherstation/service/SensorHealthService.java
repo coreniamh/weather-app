@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -36,7 +37,7 @@ public class SensorHealthService {
 
     @Transactional(readOnly = true)
     public SensorHealthResponse check(boolean includeOk) {
-        Instant now = Instant.now(clock).truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+        Instant now = Instant.now(clock).truncatedTo(ChronoUnit.SECONDS);
         List<SensorLastSeenRow> rows = healthRepository.lastSeenPerActiveSensor();
 
         Map<SensorStatus, Integer> summary = new EnumMap<>(SensorStatus.class);
@@ -71,7 +72,7 @@ public class SensorHealthService {
     /** Count in one status, for the gauges, which need a number rather than a document. */
     @Transactional(readOnly = true)
     public int count(SensorStatus status) {
-        Instant now = Instant.now(clock);
+        Instant now = Instant.now(clock).truncatedTo(ChronoUnit.SECONDS);
         return (int) healthRepository.lastSeenPerActiveSensor().stream()
                 .filter(row -> SensorStatus.of(row.lastReadingAt(),
                         row.expectedIntervalSeconds(), now) == status)

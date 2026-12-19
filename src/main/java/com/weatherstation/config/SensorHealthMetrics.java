@@ -15,7 +15,11 @@ import org.springframework.stereotype.Component;
  * cached state. {@code weather_sensors_down > 0} is still the alert rule, with nothing between
  * the database and the alert that could stop running unnoticed.
  *
- * <p>Costs one grouped query per scrape — less than the scheduler's own query at that frequency.
+ * <p>Costs one query per gauge, so three per scrape -- each a lateral probe of 500 index rows,
+ * not a scan of the readings. An earlier version of this comment claimed one query per scrape,
+ * which was never true: Micrometer evaluates each gauge's function independently. Collapsing the
+ * three into one would mean caching a snapshot, and a cached gauge can report a fleet state that
+ * has already changed, which is the property this design exists to avoid.
  */
 @Component
 public class SensorHealthMetrics implements MeterBinder {

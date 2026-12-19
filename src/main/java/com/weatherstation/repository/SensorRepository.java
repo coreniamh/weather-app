@@ -12,8 +12,4 @@ public interface SensorRepository extends JpaRepository<Sensor, Long> {
     Optional<Sensor> findByExternalId(String externalId);
 
     List<Sensor> findAllByExternalIdIn(Collection<String> externalIds);
-
-    List<Sensor> findAllByActiveTrue();
-
-    long countByActiveTrue();
 }

@@ -9,11 +9,15 @@ import java.util.List;
 /**
  * When each active sensor last reported, in one query.
  *
- * <p>A {@code LEFT JOIN}: an inner one would drop sensors that have never reported, which are the
- * ones most worth knowing about. Keys off {@code recorded_at}, not {@code received_at} — a
- * backfill landing today with last week's readings means the sensor is talking, not up to date.
+ * <p>A {@code LEFT JOIN LATERAL}, not a grouped {@code max(recorded_at)}. The grouped form reads
+ * every row in the table to produce 500 numbers, because PostgreSQL has no loose index scan; the
+ * lateral form is 500 descending index probes that each stop at the first row, so the cost
+ * follows the fleet rather than the history. {@code LEFT} rather than inner so that sensors which
+ * have never reported -- the ones most worth knowing about -- are not dropped.
  *
- * <p>Inactive sensors are excluded in SQL, so a decommissioned station cannot alert.
+ * <p>Keys off {@code recorded_at}, not {@code received_at}: a backfill landing today with last
+ * week's readings means the sensor is talking, not that it is up to date. Inactive sensors are
+ * excluded in SQL, so a decommissioned station cannot alert forever.
  */
 @Repository
 public class SensorHealthRepository {
@@ -23,11 +27,16 @@ public class SensorHealthRepository {
                    s.name                      AS name,
                    s.location                  AS location,
                    s.expected_interval_seconds AS expected_interval_seconds,
-                   max(r.recorded_at)          AS last_reading_at
+                   latest.recorded_at          AS last_reading_at
             FROM sensor s
-            LEFT JOIN reading r ON r.sensor_id = s.id
+            LEFT JOIN LATERAL (
+                SELECT r.recorded_at
+                FROM reading r
+                WHERE r.sensor_id = s.id
+                ORDER BY r.recorded_at DESC
+                LIMIT 1
+            ) AS latest ON true
             WHERE s.active = true
-            GROUP BY s.external_id, s.name, s.location, s.expected_interval_seconds
             ORDER BY s.external_id
             """;
 

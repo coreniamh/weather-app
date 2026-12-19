@@ -65,6 +65,33 @@ class QueryRangeTest {
         }
 
         @Test
+        @DisplayName("BREAK: a supplied `from` carrying millis still spans a whole day")
+        void subSecondFromIsTruncated() {
+            // The commonest query a client can write: Instant.now().minus(1, DAYS), serialised
+            // with milliseconds. Before supplied bounds were truncated this landed 250ms under
+            // the minimum span and was refused with "spans 1439 minute(s)".
+            Instant from = Instant.parse("2026-12-17T12:00:00.250Z");
+
+            QueryRange range = resolve(from, null);
+
+            assertThat(range.from()).isEqualTo(Instant.parse("2026-12-17T12:00:00Z"));
+            assertThat(range.to()).isEqualTo(NOW);
+            assertThat(Duration.between(range.from(), range.to())).isEqualTo(Duration.ofDays(1));
+        }
+
+        @Test
+        @DisplayName("BREAK: both supplied bounds are truncated, so the echoed window is clean")
+        void suppliedBoundsAreTruncated() {
+            QueryRange range = resolve(Instant.parse("2026-12-16T12:00:00.123456789Z"),
+                    Instant.parse("2026-12-18T12:00:00.987654321Z"));
+
+            assertThat(range.from()).isEqualTo(Instant.parse("2026-12-16T12:00:00Z"));
+            assertThat(range.to()).isEqualTo(Instant.parse("2026-12-18T12:00:00Z"));
+            assertThat(range.from().getNano()).isZero();
+            assertThat(range.to().getNano()).as("the README promises second resolution").isZero();
+        }
+
+        @Test
         @DisplayName("from only runs to now")
         void fromOnly() {
             QueryRange range = resolve(daysAgo(7), null);
@@ -111,6 +138,25 @@ class QueryRangeTest {
             assertThatThrownBy(() -> resolve(NOW.minus(Duration.ofHours(12)), NOW))
                     .isInstanceOf(InvalidQueryException.class)
                     .hasMessageContaining("720 minute(s)");
+        }
+
+        @Test
+        @DisplayName("BREAK: the message never says a refused span equals the maximum")
+        void refusalMessageDoesNotContradictItself() {
+            // 31 days and one second. Rounding the remainder away produced "spans 31 day(s)
+            // 0 hour(s); the maximum is 31 days" -- a refusal that states the span is legal.
+            assertThatThrownBy(() -> resolve(NOW.minus(Duration.ofDays(31)).minusSeconds(1), NOW))
+                    .isInstanceOf(InvalidQueryException.class)
+                    .hasMessageContaining("31 day(s) 1 second(s)")
+                    .hasMessageNotContaining("31 day(s) 0 hour(s);");
+        }
+
+        @Test
+        @DisplayName("an exact span reads as whole days, with no trailing zero components")
+        void exactSpanReadsCleanly() {
+            assertThatThrownBy(() -> resolve(NOW.minus(Duration.ofDays(32)), NOW))
+                    .isInstanceOf(InvalidQueryException.class)
+                    .hasMessageContaining("spans 32 day(s);");
         }
 
         @Test

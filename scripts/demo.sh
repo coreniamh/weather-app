@@ -19,13 +19,22 @@ ago() {
 say() { printf '\n\033[1m%s\033[0m\n' "$*"; }
 
 say "Waiting for the service"
+ready=
 for _ in $(seq 1 60); do
     if curl -fsS -o /dev/null "$MANAGEMENT/actuator/health" 2>/dev/null; then
+        ready=yes
         echo "  up"
         break
     fi
     sleep 1
 done
+if [ -z "$ready" ]; then
+    # Without this the script carried on and failed with a bare connection error 20 lines later,
+    # which reads as a broken demo rather than a service that never started.
+    echo "  the service did not become healthy at $MANAGEMENT after 60s" >&2
+    echo "  check: docker compose ps && docker compose logs app" >&2
+    exit 1
+fi
 
 say "Seeding 12 hourly readings for $SENSOR"
 bundles=""
