@@ -283,6 +283,25 @@ curl localhost:8080/api/v1/sensors/health
   scheduler of ours has to exist. Alerting is Prometheus's job, and a gauge read on scrape cannot
   drift from what the endpoint reports.
 
+## Attacking it
+
+Every break-test case from every milestone, fired at a running stack:
+
+```bash
+docker compose up -d --build
+./scripts/adversarial.sh        # 46 cases; exits non-zero on the first failure
+```
+
+It covers malformed and oversized bodies, values a sensor should never send, duplicate and
+contradictory metrics, every date-range rule, SQL injection through both filter parameters, a
+10,000-character sensor id, the management-port boundary, and a sweep asserting that no error
+response contains a stack trace, SQL or an internal type name.
+
+The suite already asserts most of this, but through MockMvc, which never crosses a socket — so it
+cannot see the body-counting filter, the container's own request limits, or that actuator really
+is absent from port 8080. This runs the same cases against the deployed image, and CI runs it on
+every push.
+
 ## Measuring it at volume
 
 `./scripts/demo.sh` shows the API working. `./scripts/scale-test.sh` answers a different question:

@@ -106,9 +106,17 @@ last-write-wins would make the stored value depend on array order.
 **The status code says what happened.** 201 stored something new, 200 everything was already held,
 207 partly stored, 400 nothing was usable. A batch is not pass or fail: one bad reading in a
 500-item backfill must not discard the other 499, and the client needs to tell "you already had
-this" from "I stored this" when resuming. The ingestion body is the one error in the service that
-is not RFC 7807 — it is a per-item report with the same shape at every status, and forcing it into
-a `ProblemDetail` would make clients parse two shapes depending on how many items failed.
+this" from "I stored this" when resuming. The ingestion body is the one error *the service*
+produces that is not RFC 7807 — it is a per-item report with the same shape at every status, and
+forcing it into a `ProblemDetail` would make clients parse two shapes depending on how many items
+failed.
+
+There is a second exception the service does not control. A request whose URI exceeds the
+container's header limit — a 10,000-character sensor id, say — is refused by Tomcat before the
+dispatcher runs, so `@RestControllerAdvice` never sees it and the body is Tomcat's HTML. Raising
+the limit would only move the boundary while accepting larger abuse. What is asserted instead is
+that the refusal is clean: `scripts/adversarial.sh` checks the response names no server, no
+version and no stack.
 
 **Aggregates are one grouped SQL statement.** Filter lists bind as `text[]` matched with
 `= ANY(?)`, so the SQL text never varies with user input — one statement to review rather than a

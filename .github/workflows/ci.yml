@@ -26,8 +26,13 @@ jobs:
       - name: Verify
         run: ./mvnw --batch-mode --no-transfer-progress clean verify
 
-      - name: Build the image and run the demo end to end
+      # The suite runs through MockMvc, which never crosses a socket, so it cannot see the body
+      # filter, the container's own request limits or the management-port boundary. These two run
+      # against the deployed image, and adversarial.sh exits non-zero on the first unmet
+      # expectation, so it gates the build rather than just printing.
+      - name: Build the image, run the demo, then attack it
         run: |
           docker compose up -d --build
           ./scripts/demo.sh
+          ./scripts/adversarial.sh
           docker compose down -v

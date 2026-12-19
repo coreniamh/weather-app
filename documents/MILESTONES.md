@@ -133,10 +133,42 @@ One further confirmation. The `cardinality(?) = 0` guards in the aggregate SQL c
 measurable — 1.7 ms against 1.6 ms without them — so the decision to leave the unreachable metrics
 guard in place rests on a number rather than on reading the SQL.
 
+## M6 — Hardening and the final adversarial pass `scripts/adversarial.sh`
+
+**The README was followed literally from a clean clone**, not from this working copy: cloned from
+the remote into an empty directory, `docker compose up --build`, `./scripts/demo.sh`, then
+`./mvnw verify`. All of it worked first time, and the clone's suite is the same 154 tests green.
+The clone also confirms what a reviewer receives: 81 files, no PDF, and no reference to the hiring
+company anywhere in the tree, in any file's contents, or in any historical path or commit message.
+
+**Every break-test case from every milestone, re-run at once over real HTTP** — 46 of them, all
+passing. This is a different question from the suite, which runs through MockMvc and therefore
+never crosses a socket: it cannot see the body-counting filter, the container's own request
+limits, or whether actuator really is absent from port 8080. CI now runs it against the built
+image on every push, and it exits non-zero on the first unmet expectation.
+
+Writing it found four problems, three of them in the tests rather than the service — which is the
+same lesson as M3's DST case, in a new place:
+
+- A 5 MiB chunked body of repeated `x` returned 400, not 413. The payload was not valid JSON, so
+  the parser rejected it on its first token and never read far enough to trip the byte counter.
+  The test now sends 5 MiB of *valid* bundles. An invalid payload would have passed this test for
+  the wrong reason.
+- The 100,000-key flood died with "Argument list too long" — 2.7 MB does not fit in `argv`. It
+  goes through a file now, and the service answers in 245 bytes.
+- The sub-second echo case computed its two bounds from two different clock readings, so real
+  time drifted between them and the span landed under a day — failing on the very rule it was
+  written to test around.
+- The real one: a 10,000-character sensor id is refused by Tomcat before the dispatcher runs, so
+  the response is the container's HTML rather than problem+json. Not fixable from inside the
+  application, and raising the header limit only moves the boundary while accepting larger abuse.
+  The test asserts what actually matters — that the refusal names no server, version or stack —
+  and DESIGN.md records it as the second exception to the RFC 7807 contract.
+
 ## Not done
 
-**M6 (final adversarial pass)** — a clean-clone run of the README and a re-run of every earlier
-Break case to catch regressions across all endpoints at once.
+Scope decisions are listed in [DESIGN.md](DESIGN.md). The one piece of planned work left
+undone is **pre-computed rollups**, which M5 turned from a precaution into a measured need.
 
 ## Where this process failed
 
@@ -146,3 +178,11 @@ upsert and one real value was destroyed — the identical failure M3a had just f
 out. The Break step for M2 and M3a both missed it; an external review found it, and `5c1dba8`
 fixed it. The habit worth keeping from that is to re-ask a fixed question at every layer it
 could apply to, not only the one where it was found.
+
+The same shape appeared twice more after that. A fix for one date-range edge introduced a bug at
+the other, dropping a reading at `.500` from a window a caller had ended at `.600` — found by
+review, not by the Break step that had just signed off the fix. And the first scale measurement
+skipped `VACUUM ANALYZE`, so every "index only" scan was still visiting the heap and the figures
+described a table no running service has; caught only because a plan claiming to be index-only
+reported `Heap Fetches: 4030`. Both say the same thing: the moment after a fix is when the next
+bug is least likely to be looked for.
