@@ -1,8 +1,9 @@
 # Design
 
 A service that ingests weather metrics from 500 third-party stations and answers aggregate
-queries over them. This document covers the decisions a reader needs; the reasoning behind every
-one of them, the milestone plan and the full break-test register are in git history
+queries over them. This document covers the decisions a reader needs;
+[MILESTONES.md](MILESTONES.md) covers how it was built and how each stage was validated. The
+reasoning behind every decision and the full break-test register are in git history
 (`git log -- documents/`).
 
 ## Reading the brief
@@ -156,7 +157,8 @@ others: a single NaN poisoning every aggregate over its range (now refused at th
 instants 400 ns apart silently merging; a `.formatted` precedence bug that printed the caller's own
 input as the system default; and both halves of the contradictory-reading bug above. Where
 behaviour is odd but intended it is pinned by a characterisation test rather than left to be
-rediscovered.
+rediscovered. [MILESTONES.md](MILESTONES.md) records what each stage's attempt turned up,
+including the one bug that got past it.
 
 ## Not done
 

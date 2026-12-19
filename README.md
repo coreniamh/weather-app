@@ -6,7 +6,8 @@ over them.
 > **Status: complete for the scope below.** Readings can be submitted singly or in batches, with
 > validation, idempotency and RFC 7807 errors; queried for MIN/MAX/SUM/AVG over a date range; and
 > the fleet reports its own health as OK/LATE/DOWN, with Prometheus gauges. See
-> [documents/DESIGN.md](documents/DESIGN.md) for the reasoning and
+> [documents/DESIGN.md](documents/DESIGN.md) for the reasoning,
+> [documents/MILESTONES.md](documents/MILESTONES.md) for how it was built and validated, and
 > [What is not done yet](#what-is-not-done-yet) below.
 
 ## Requirements
