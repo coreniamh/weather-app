@@ -699,3 +699,52 @@ answering it properly would mean sizing the pool against a load that does not ex
 **The general form.** The flag was enabled because it is modern and the workload is nominally
 I/O-bound, which is true and irrelevant. A performance switch with no measured load behind it is
 decoration, and decoration that changes failure modes under contention is worse than none.
+
+---
+
+### DEC-035 — Sensor health is computed on demand; there is no scheduled job
+**Milestone:** M4 · **Status:** Accepted
+
+**Context.** The plan specified a `@Scheduled` job classifying every sensor every 60 seconds,
+caching the result for the endpoint and the gauges. Its own entry named the risk: "the scheduler
+swallowing an exception and never running again is a classic silent failure."
+
+**Decision.** No scheduler. Health is one `LEFT JOIN` aggregate evaluated when something asks —
+the endpoint on request, the gauges when Prometheus scrapes.
+
+**Why.** The cache would have existed to avoid work that costs nothing: one indexed aggregate over
+500 rows. In exchange it adds a background thread whose documented failure mode is worse than the
+problem it solves — a dead scheduler serves a stale cache that looks healthy, so the first symptom
+of the alerting being broken is no alerts, which is indistinguishable from nothing being wrong.
+Asking the question when somebody asks it cannot silently stop working.
+
+**What replaces the heartbeat.** The scrape is the heartbeat. Prometheus already polls every 15 to
+60 seconds, so binding the gauges to functions re-checks the fleet on that cadence with no thread
+and no cached state. The alerting story is unchanged: `weather_sensors_down > 0` is a rule.
+Pinned by a test that moves a sensor back on schedule and asserts the gauge follows, which a
+cached value would fail.
+
+**Cost accepted.** One query per scrape, and the endpoint pays for its own answer. If the fleet
+grew to a size where that mattered, the fix is a materialised view or a cache with an explicit
+staleness timestamp in the response — not an invisible background job.
+
+---
+
+### DEC-036 — Fleet health returns 200 even when the fleet is broken
+**Milestone:** M4 · **Status:** Accepted
+
+**Context.** The plan also specified a custom Actuator `HealthIndicator` (`sensorFleet`) that goes
+DOWN when any sensor is DOWN.
+
+**Decision.** Dropped, and `/api/v1/sensors/health` always returns 200.
+
+**Why.** `/actuator/health` is what a load balancer or orchestrator polls to decide whether to keep
+an instance in rotation. Wiring sensor status into it means a flat battery in a Galway weather
+station takes the whole service out of service — and since all 500 sensors are third-party
+hardware we do not operate, it hands strangers a switch that restarts our application.
+
+**And the status code would say the wrong thing.** A sensor being down is this endpoint *working*:
+the request succeeded and the answer is bad news. A 503 conflates "the fleet has a problem" with
+"this service has a problem", leaving a poller unable to tell a genuine outage from weather
+hardware behaving the way weather hardware does. The fleet's condition belongs in the body, where
+it can be counted; the service's condition belongs in the status code.

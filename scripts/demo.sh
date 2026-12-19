@@ -69,6 +69,22 @@ curl -sS --get "$API/api/v1/readings/query" \
     --data-urlencode "to=$(ago 3600)" | head -c 400
 echo
 
+say "Fleet health: a fresh reading, an overdue one, and 498 that never reported"
+# SENSOR-002 reports now (OK), SENSOR-003 reported 10 minutes ago (LATE against a 300s interval).
+now_iso=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+late_iso=$(date -u -v-10M '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || date -u -d '10 minutes ago' '+%Y-%m-%dT%H:%M:%SZ')
+for pair in "SENSOR-002:$now_iso" "SENSOR-003:$late_iso"; do
+    curl -fsS -o /dev/null -X POST "$API/api/v1/readings" \
+        -H 'Content-Type: application/json' \
+        -d "{\"sensorId\":\"${pair%%:*}\",\"recordedAt\":\"${pair#*:}\",\"metrics\":{\"temperature\":8.4}}"
+done
+curl -fsS "$API/api/v1/sensors/health" \
+    | python3 -c 'import json,sys; d=json.load(sys.stdin); print("  summary:", d["summary"]); print("  listed :", len(d["sensors"]), "sensors needing attention")' \
+    2>/dev/null || curl -fsS "$API/api/v1/sensors/health" | head -c 300
+
+say "The same thing as gauges, for an alert rule like weather_sensors_down > 0"
+curl -fsS "$MANAGEMENT/actuator/prometheus" | grep -E '^weather_sensors_' || true
+
 say "An unknown sensor is 404, not an empty result"
 curl -sS -o /dev/null -w '  status %{http_code}\n' \
     --get "$API/api/v1/readings/query" --data-urlencode "sensorIds=NO-SUCH-SENSOR"

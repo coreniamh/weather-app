@@ -95,7 +95,7 @@ H2 reproduces faithfully, so an H2-green suite would prove nothing about the mos
 | `GET /actuator/health` | Available **on port 9090**, with component details |
 | `GET /actuator/prometheus` | Available **on port 9090** |
 | `GET /api/v1/readings/query` | Available |
-| `GET /api/v1/sensors/health` | M4 |
+| `GET /api/v1/sensors/health` | Available |
 
 ### Submitting a reading
 
