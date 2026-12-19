@@ -224,8 +224,14 @@ A few behaviours are worth knowing before calling it:
 
 - **The window is half-open**, `[from, to)`. A reading at exactly `to` belongs to the next
   window, so paging a month day by day cannot count a midnight reading twice.
-- **`from` and `to` are always echoed**, truncated to the second, because most queries do not
-  state them and a chart cannot be labelled without knowing which window was answered.
+- **`from` and `to` are always echoed**, because most queries do not state them and a chart cannot
+  be labelled without knowing which window was answered. A window the service defaults is truncated
+  to the second, so two default queries are comparable; a window you supply is echoed exactly as
+  sent, down to the nanosecond, and answered as drawn.
+- **The one-day-to-31-day rule is checked at second resolution**, so `from=<now minus 1 day>`
+  carrying milliseconds is not refused for spanning 1439 minutes. Only the check rounds: rounding
+  the window itself would drop a reading at `.500` from a window ending at `.600`, or overlap the
+  next window a UI pages to.
 - **An unknown sensor id is a `404`, not an empty `200`.** "No such sensor" and "that sensor
   reported nothing" are different facts and the API keeps them apart — otherwise a mistyped id
   renders as a confident, empty chart. The same reasoning makes a range older than the 35-day
@@ -276,6 +282,27 @@ curl localhost:8080/api/v1/sensors/health
   `weather_sensors_down` on port 9090 — so the alert rule is `weather_sensors_down > 0` and no
   scheduler of ours has to exist. Alerting is Prometheus's job, and a gauge read on scrape cannot
   drift from what the endpoint reports.
+
+## Measuring it at volume
+
+`./scripts/demo.sh` shows the API working. `./scripts/scale-test.sh` answers a different question:
+how it behaves against a full retention window.
+
+```bash
+./scripts/scale-test.sh        # 35 days, ~12.1M rows; several minutes
+./scripts/scale-test.sh 7      # a quicker look
+SKIP_LOAD=1 ./scripts/scale-test.sh   # re-measure a table already loaded
+```
+
+It loads the fleet's real traffic mix straight in SQL, vacuums, then reports table and index sizes,
+`EXPLAIN (ANALYZE, BUFFERS)` for seven query shapes, p50/p95 over twenty runs each, and what
+happens when each index is dropped — inside transactions that are rolled back, so it cannot leave
+the database without its indexes. It finishes by measuring ingest throughput through the real API
+against the loaded table.
+
+It deletes every reading, so it is a tool rather than part of the demo.
+[documents/MILESTONES.md](documents/MILESTONES.md) records what it found, including the one query
+that takes five seconds and why.
 
 ## What is not done yet
 

@@ -65,30 +65,44 @@ class QueryRangeTest {
         }
 
         @Test
-        @DisplayName("BREAK: a supplied `from` carrying millis still spans a whole day")
-        void subSecondFromIsTruncated() {
+        @DisplayName("BREAK: a `from` carrying millis is accepted, not refused as 1439 minutes")
+        void subSecondFromIsAccepted() {
             // The commonest query a client can write: Instant.now().minus(1, DAYS), serialised
-            // with milliseconds. Before supplied bounds were truncated this landed 250ms under
-            // the minimum span and was refused with "spans 1439 minute(s)".
+            // with milliseconds. The span rule is stated in days and is checked at second
+            // resolution, so 250ms does not make this window too short.
             Instant from = Instant.parse("2026-12-17T12:00:00.250Z");
 
             QueryRange range = resolve(from, null);
 
-            assertThat(range.from()).isEqualTo(Instant.parse("2026-12-17T12:00:00Z"));
             assertThat(range.to()).isEqualTo(NOW);
-            assertThat(Duration.between(range.from(), range.to())).isEqualTo(Duration.ofDays(1));
+            assertThat(range.from())
+                    .as("the window is answered as asked, not rounded")
+                    .isEqualTo(from);
         }
 
         @Test
-        @DisplayName("BREAK: both supplied bounds are truncated, so the echoed window is clean")
-        void suppliedBoundsAreTruncated() {
+        @DisplayName("BREAK: a sub-second `to` is honoured, not quietly shrunk by up to a second")
+        void suppliedBoundsAreNotRounded() {
+            // Rounding `to` down to the second closed this window before a reading stored at
+            // .500 -- a reading the caller had explicitly drawn the window around. The dedup key
+            // is nanosecond-resolution, so readings exist at a resolution the query must address.
             QueryRange range = resolve(Instant.parse("2026-12-16T12:00:00.123456789Z"),
                     Instant.parse("2026-12-18T12:00:00.987654321Z"));
 
-            assertThat(range.from()).isEqualTo(Instant.parse("2026-12-16T12:00:00Z"));
-            assertThat(range.to()).isEqualTo(Instant.parse("2026-12-18T12:00:00Z"));
-            assertThat(range.from().getNano()).isZero();
-            assertThat(range.to().getNano()).as("the README promises second resolution").isZero();
+            assertThat(range.from()).isEqualTo(Instant.parse("2026-12-16T12:00:00.123456789Z"));
+            assertThat(range.to()).isEqualTo(Instant.parse("2026-12-18T12:00:00.987654321Z"));
+        }
+
+        @Test
+        @DisplayName("BREAK: sub-second paging stays a partition, with no gap and no overlap")
+        void subSecondWindowsStillPartition() {
+            // Neither bound is moved, so the `to` of one window is exactly the `from` of the
+            // next. Rounding either edge would open a gap or double-count the instant between.
+            Instant boundary = Instant.parse("2026-12-17T12:00:00.400Z");
+            QueryRange earlier = resolve(Instant.parse("2026-12-16T12:00:00.400Z"), boundary);
+            QueryRange later = resolve(boundary, Instant.parse("2026-12-18T12:00:00.400Z"));
+
+            assertThat(earlier.to()).isEqualTo(later.from());
         }
 
         @Test

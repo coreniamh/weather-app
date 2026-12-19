@@ -29,17 +29,14 @@ public record QueryRange(Instant from, Instant to) {
                                      Instant clockReading,
                                      WeatherProperties properties) {
 
-        // Every bound is truncated to the second, supplied ones included. Echoing nanoseconds
-        // gave every default query a unique window, so no two could be compared or cached -- and
-        // a supplied bound carrying millis made the commonest query of all, a client's own
-        // "now minus 24 hours", land a fraction under the minimum span and be refused.
+        // Defaults come from a second-truncated clock: echoing nanoseconds gave every default
+        // query a unique window, so no two could be compared or cached. Supplied bounds are left
+        // exactly as sent -- see the span check below for why they no longer need truncating.
         Instant now = clockReading.truncatedTo(ChronoUnit.SECONDS);
-        Instant toBound = truncate(requestedTo);
-        Instant fromBound = truncate(requestedFrom);
 
         // "Latest data" is a trailing 24 hours; a half-supplied range is completed, not refused.
-        Instant to = toBound != null ? toBound : now;
-        Instant from = fromBound != null ? fromBound : to.minus(properties.minQuerySpan());
+        Instant to = requestedTo != null ? requestedTo : now;
+        Instant from = requestedFrom != null ? requestedFrom : to.minus(properties.minQuerySpan());
 
         if (from.isAfter(to)) {
             throw new InvalidQueryException("Invalid date range",
@@ -47,7 +44,17 @@ public record QueryRange(Instant from, Instant to) {
                             .formatted(from, to));
         }
 
-        Duration span = Duration.between(from, to);
+        // The span rule is stated in days, so it is evaluated at second resolution rather than
+        // at the nanosecond the caller happened to send. A client writing the commonest query
+        // there is -- Instant.now().minus(1, DAYS), serialised with millis -- would otherwise be
+        // told its 1439-minute window is under the one-day minimum.
+        //
+        // Only the check rounds. The window itself is queried and echoed exactly as asked,
+        // because deforming it to satisfy a day-granularity rule loses readings at one edge or
+        // double-counts them at the other: truncating `to` down drops a reading at .500 from a
+        // window ending .600, and rounding it up overlaps the next window a UI pages to.
+        Duration span = Duration.between(from.truncatedTo(ChronoUnit.SECONDS),
+                to.truncatedTo(ChronoUnit.SECONDS));
         Duration min = properties.minQuerySpan();
         Duration max = properties.maxQuerySpan();
 
@@ -78,10 +85,6 @@ public record QueryRange(Instant from, Instant to) {
         }
 
         return new QueryRange(from, to);
-    }
-
-    private static Instant truncate(Instant bound) {
-        return bound == null ? null : bound.truncatedTo(ChronoUnit.SECONDS);
     }
 
     /**

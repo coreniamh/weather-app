@@ -85,6 +85,50 @@ class ReadingQueryControllerTest extends AbstractIntegrationTest {
         return mockMvc.perform(get(URL + queryString));
     }
 
+    // ------------------------------------------------------------------ sub-second windows
+
+    @Nested
+    @DisplayName("windows finer than a second")
+    class SubSecondWindows {
+
+        @Test
+        @DisplayName("BREAK: a reading at .500 is returned by a window ending at .600")
+        void subSecondUpperBoundIsHonoured() throws Exception {
+            insert("SENSOR-006", "TEMPERATURE", 9.0, "2026-12-18T10:00:00.500Z");
+
+            // Truncating a supplied `to` down to the second closed this window at 10:00:00.000
+            // and dropped a reading the caller had drawn the window around. Readings are stored
+            // at nanosecond resolution, so a query has to be able to address them there.
+            query("?sensorIds=SENSOR-006&metrics=TEMPERATURE"
+                    + "&from=2026-12-17T10:00:00Z&to=2026-12-18T10:00:00.600Z")
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.results.length()").value(1))
+                    .andExpect(jsonPath("$.results[0].sampleCount").value(1));
+        }
+
+        @Test
+        @DisplayName("the window is still half-open at sub-second resolution")
+        void subSecondUpperBoundStaysExclusive() throws Exception {
+            insert("SENSOR-006", "TEMPERATURE", 9.0, "2026-12-18T10:00:00.500Z");
+
+            query("?sensorIds=SENSOR-006&metrics=TEMPERATURE"
+                    + "&from=2026-12-17T10:00:00Z&to=2026-12-18T10:00:00.500Z")
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.results.length()").value(0));
+        }
+
+        @Test
+        @DisplayName("a sub-second bound is echoed as sent, not rounded")
+        void subSecondBoundsAreEchoedExactly() throws Exception {
+            // Truncated, this spans exactly a day, so the day-granularity rule is satisfied
+            // while the window itself stays as the caller drew it.
+            query("?from=2026-12-17T11:59:59.250Z&to=2026-12-18T11:59:59.750Z")
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.from").value("2026-12-17T11:59:59.250Z"))
+                    .andExpect(jsonPath("$.to").value("2026-12-18T11:59:59.750Z"));
+        }
+    }
+
     // ------------------------------------------------------------------ happy paths
 
     @Nested

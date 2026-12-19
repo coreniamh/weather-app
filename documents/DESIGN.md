@@ -40,6 +40,8 @@ CREATE UNIQUE INDEX uq_reading_dedup
     ON reading (sensor_id, metric, recorded_at) INCLUDE (value);
 CREATE INDEX idx_reading_metric_time
     ON reading (metric, recorded_at) INCLUDE (sensor_id, value);
+CREATE INDEX idx_reading_sensor_time
+    ON reading (sensor_id, recorded_at DESC);
 ```
 
 A wide bundle table would mean a nullable column per metric, a sparse table for stations that
@@ -50,6 +52,15 @@ and adding a metric a one-line constraint change.
 `value` rides along in the unique index via `INCLUDE`, so one index object both enforces
 deduplication and serves aggregate queries from the index alone. Two separate objects would be two
 sets of writes on a table taking 346,000 inserts a day.
+
+The third index is the one concession to that write cost. Sensor health asks a question no other
+query asks — "when did each sensor last report" — and a grouped `max(recorded_at)` cannot be
+answered from an index in PostgreSQL, which has no loose index scan, so it read all 12M rows to
+produce 500 numbers. `idx_reading_sensor_time` turns that into 500 descending index probes. It is
+a deliberate trade: a third B-tree to maintain on every insert, bought for a read path that runs
+on every Prometheus scrape. The alternative — a `last_reading_at` column on `sensor`, updated on
+ingest — moves the cost to the write path and couples ingestion to health, which is worse for a
+service whose write volume is fixed and whose scrape frequency is not.
 
 ## The decisions that matter
 
@@ -114,13 +125,25 @@ the base the decimal places are expressed in.
 
 **Sensor health is computed on demand.** `OK`/`LATE`/`DOWN` at 1.5× and 3× each sensor's own
 expected interval, so one rule covers a 5-minute station and a daily one. There is no scheduled
-job: the cache it would feed avoids work that costs nothing — one indexed `LEFT JOIN` over 500 rows
-— while adding a background thread whose failure mode is worse than the problem, since a dead
+job: the cache it would feed avoids work that costs very little — a `LEFT JOIN LATERAL` probing
+one index per sensor, 500 probes with no heap fetches — while adding a background thread whose
+failure mode is worse than the problem, since a dead
 scheduler serves a stale cache that looks healthy and the first symptom of broken alerting is no
 alerts. The Prometheus scrape is already a heartbeat, so gauges are bound to functions. There is
 no `sensorFleet` Actuator indicator either: `/actuator/health` decides whether an orchestrator
 keeps an instance in rotation, and a flat battery in Galway should not take the service out of
 service.
+
+Each gauge is evaluated independently, so a scrape costs three of those queries rather than one.
+Collapsing them would mean caching a snapshot, which reintroduces exactly the staleness the
+scheduler was rejected for. A test pins the number at three so the claim cannot drift from the
+code.
+
+On a cold fleet every sensor reads `DOWN`, because a sensor that has never reported is not `OK`
+and reporting it as such would be the one failure this endpoint exists to catch. The consequence
+is that `weather_sensors_down > 0` fires immediately on a fresh deployment and keeps firing until
+every station has checked in. In production the alert rule carries a `for:` duration, which is
+where that belongs; a distinct `NEVER_REPORTED` status would also work and was not built.
 
 **JPA manages the sensor register; readings are SQL.** 500 mutable rows with identity and lifecycle
 are what an ORM is good at. An append-only time series written in batches and read only as
@@ -148,7 +171,7 @@ though the average looks ordinary.
 
 ## Testing
 
-144 tests against real PostgreSQL via Testcontainers, never H2: this design leans on `ON CONFLICT`
+154 tests against real PostgreSQL via Testcontainers, never H2: this design leans on `ON CONFLICT`
 upserts, covering indexes, concurrent-insert behaviour and NaN handling, which are precisely what
 H2 does not reproduce, so an H2-green suite would prove nothing about the likely bugs.
 
@@ -164,9 +187,16 @@ including the one bug that got past it.
 
 Deliberate, with the intended approach recorded in git history: the retention cleanup job (both
 guards are built), unbounded streaming ingest beyond the 1,000-bundle cap, an admin endpoint to
-correct or delete readings, authentication and per-sensor credentials, rate limiting, pre-computed
-rollups, table partitioning, and runtime sensor registration.
+correct or delete readings, authentication and per-sensor credentials, rate limiting, table
+partitioning, and runtime sensor registration.
+
+**Pre-computed rollups are the one of those with a measured case for them.** `scripts/scale-test.sh`
+loads a full 35-day retention window — 12.1M rows — and measures the plans; see
+[MILESTONES.md](MILESTONES.md) for the numbers. Everything scoped by sensor answers in single-digit
+milliseconds from the index alone with `Heap Fetches: 0`, but the widest legal query — every
+sensor and every metric over 30 days — takes about five seconds at p50. That is the limit of this design, it is a read path a UI would
+reach for, and a rollup table keyed on `(sensor, metric, day)` is the answer. Not built, now
+quantified rather than suspected.
 
 Known gaps rather than choices: the mutating tests are safe only while surefire runs serially, and
-`scripts/demo.sh` seeds a demonstration fleet rather than a realistic 35-day dataset, so query
-plans have not been measured at 12M rows.
+the scale figures come from one laptop under Colima rather than from production-shaped hardware.

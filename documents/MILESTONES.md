@@ -82,11 +82,58 @@ Breaking it: a sensor that has never reported is DOWN rather than OK and does no
 sensors are excluded so a decommissioned station cannot alert forever; health keys off the latest
 `recorded_at`, so a backfill of stale data does not clear a DOWN status.
 
-## Not done
+## M5 — Scale validation `scripts/scale-test.sh`
 
-**M5 (scale validation)** — a generator for a full 35-day retention window (~12M rows) and
-`EXPLAIN (ANALYZE, BUFFERS)` against it. Query plans have not been measured at volume, so the
-all-sensors 30-day aggregate remains the untested weak point.
+A full retention window loaded straight in SQL: 12,124,000 rows in 423 s, generated at each
+sensor's own cadence so the 300/200 split produces the real mix. 976 MB of heap under 2,331 MB of
+indexes — the indexes are 2.4x the table, which is the price of three B-trees on a narrow row.
+
+Measured after `VACUUM ANALYZE`, because the first pass skipped it and every "index only" scan was
+still visiting the heap for every row. That described a table no running service has.
+
+| query | p50 | p95 |
+|---|---|---|
+| one sensor, 7 days, 2 metrics (the brief's query) | 1.7 ms | 2.4 ms |
+| every sensor, every metric, 30 days | 4,872 ms | 5,435 ms |
+| a one-day range with no readings in it | 0.1 ms | 0.3 ms |
+| sensor health, lateral (as built) | 2.7 ms | 3.6 ms |
+| sensor health, grouped max (as it was) | 6,750 ms | 11,669 ms |
+
+**The widest legal query takes five seconds, and that is the limit of this design.** Everything
+scoped by sensor answers from the index alone with `Heap Fetches: 0`; the all-sensors 30-day
+aggregate touches 3.4M rows per worker and cannot be helped by another index. A rollup table keyed
+on `(sensor, metric, day)` is the answer and is not built. Finding the limit was the point of this
+milestone — a number beats an assurance.
+
+**M4's rewrite is worth about 2,500x**, which until now was an argument from how indexes work.
+Dropping each index in turn, inside transactions that are rolled back so the database is never
+left worse off:
+
+| index dropped | query | with | without |
+|---|---|---|---|
+| `idx_reading_sensor_time` | sensor health | 2.7 ms | 14,768 ms |
+| `idx_reading_metric_time` | 30 days, all sensors | 4,872 ms | 8,104 ms |
+| `uq_reading_dedup` | one sensor, 7 days | 1.7 ms | 8.3 ms |
+
+Every index earns its keep, and none is cargo cult. Dropping the dedup index does not break the
+narrow query outright, because the health index partly covers it — at five times the cost and with
+a heap fetch per row.
+
+Ingest against the loaded table: 2,000 rows in 0.89 s, or 2,245 rows/sec where the fleet produces
+4. Four of those rows collided with generated readings and came back as `duplicatesIgnored`, which
+is idempotency working against real data rather than a fixture.
+
+**It also found a bug the suite could not.** At 12M rows the planner starts choosing parallel
+plans, and parallel workers put their state in `/dev/shm`, which Docker caps at 64 MB by default.
+Both `VACUUM` and the widest query failed with `could not resize shared memory segment ... No space
+left on device`. `docker-compose.yml` now sets `shm_size: 1gb`. No test could have caught this: the
+suite's tables are far too small for any plan to go parallel.
+
+One further confirmation. The `cardinality(?) = 0` guards in the aggregate SQL cost nothing
+measurable — 1.7 ms against 1.6 ms without them — so the decision to leave the unreachable metrics
+guard in place rests on a number rather than on reading the SQL.
+
+## Not done
 
 **M6 (final adversarial pass)** — a clean-clone run of the README and a re-run of every earlier
 Break case to catch regressions across all endpoints at once.

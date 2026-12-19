@@ -10,6 +10,11 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    # Docker gives a container 64 MB of /dev/shm. PostgreSQL puts parallel-worker state there, so
+    # at 12M rows the widest legal query and VACUUM both failed with "could not resize shared
+    # memory segment ... No space left on device" -- found by the M5 load, not by the test suite,
+    # which never reaches the volume where parallel plans are chosen.
+    shm_size: 1gb
     healthcheck:
       # The app waits on this rather than racing Postgres to be ready.
       test: ["CMD-SHELL", "pg_isready -U weather -d weather"]
